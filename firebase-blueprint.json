@@ -1,0 +1,277 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Member",
+      "description": "Verified Bangladesh Dental Parishad (BDP) Naogaon district member record",
+      "type": "object",
+      "properties": {
+        "centralId": { "type": "string", "maxLength": 64, "description": "Unique Central Membership ID (e.g. BDP-NAO-001)" },
+        "serial": { "type": "number", "description": "Serial in the official resolution document" },
+        "nameBn": { "type": "string", "maxLength": 200, "description": "Member full name in Bengali" },
+        "mobile": { "type": "string", "maxLength": 30, "description": "Contact phone number" },
+        "qualification": { "type": "string", "maxLength": 300, "description": "Diploma in Dental Technology qualification" },
+        "affiliation": { "type": "string", "maxLength": 300, "description": "State Medical Faculty affiliation" },
+        "membershipStatus": { "type": "string", "enum": ["ACTIVE", "PENDING", "INACTIVE"] },
+        "committeePosition": { "type": "string", "maxLength": 200, "description": "Position in Executive/Advisory committee" },
+        "category": { "type": "string", "enum": ["ADVISORY", "EXECUTIVE"] },
+        "role": { "type": "string", "enum": ["PRESIDENT", "SENIOR_VICE_PRESIDENT", "VICE_PRESIDENT", "GENERAL_SECRETARY", "JOINT_GENERAL_SECRETARY", "ORGANIZING_SECRETARY", "TREASURER", "DELEGATED_ADMIN", "MEMBER", "GUEST"] },
+        "photoUrl": { "type": "string", "maxLength": 2000, "description": "Verified member photograph URL" },
+        "hasVerifiedPhoto": { "type": "boolean", "description": "Whether photo has been verified by admin" },
+        "totalMonthlyDues": { "type": "number", "description": "Monthly subscription balance" },
+        "assignedResolutionFee": { "type": "number", "description": "Assigned resolution fee from official document; null if not set" },
+        "paidResolutionFee": { "type": "number", "description": "Paid amount against resolution fee" },
+        "dueResolutionFee": { "type": "number", "description": "Outstanding resolution fee balance" },
+        "paymentVerificationStatus": { "type": "string", "enum": ["VERIFIED", "PENDING", "NO_RECORD"] },
+        "linkedUid": { "type": "string", "maxLength": 128, "description": "Firebase Auth UID linked to this member" },
+        "updatedAt": { "type": "string", "maxLength": 64, "description": "Last update ISO timestamp" }
+      },
+      "required": ["centralId", "serial", "nameBn", "committeePosition", "role", "membershipStatus"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial transaction record for monthly dues, resolution fees or donations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberCentralId": { "type": "string", "maxLength": 64 },
+        "memberName": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["MONTHLY_SUBSCRIPTION", "RESOLUTION_FEE", "DONATION", "SPECIAL_FUND"] },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BKASH", "NAGAD", "BANK_TRANSFER"] },
+        "transactionRef": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PENDING_CONFIRMATION", "CONFIRMED", "REJECTED"] },
+        "confirmedBy": { "type": "string", "maxLength": 200 },
+        "confirmedAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "memberCentralId", "memberName", "type", "amount", "paymentMethod", "date", "status"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Official institutional notice or central announcement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "enum": ["CENTRAL", "DISTRICT", "EMERGENCY", "EVENT"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "publishedBy": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 5000 },
+        "attachmentName": { "type": "string", "maxLength": 300 },
+        "attachmentUrl": { "type": "string", "maxLength": 2000 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "date", "publishedBy", "content", "isPublic"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Executive and general meeting record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "date": { "type": "string", "maxLength": 64 },
+        "time": { "type": "string", "maxLength": 64 },
+        "venue": { "type": "string", "maxLength": 300 },
+        "presidedBy": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["UPCOMING", "COMPLETED"] },
+        "attendanceCount": { "type": "number" },
+        "agenda": { "type": "string", "maxLength": 2000 },
+        "resolutions": { "type": "string", "maxLength": 5000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "date", "venue", "presidedBy", "status"]
+    },
+    "AssistanceRequest": {
+      "title": "AssistanceRequest",
+      "description": "Confidential member assistance request or workplace grievance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberCentralId": { "type": "string", "maxLength": 64 },
+        "memberName": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["ADMINISTRATIVE_HARASSMENT", "PROFESSIONAL_DIFFICULTY", "WORKPLACE_ISSUE", "LEGAL_SUPPORT", "OTHER"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "date": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "ACTION_TAKEN", "RESOLVED"] },
+        "committeeResponse": { "type": "string", "maxLength": 3000 },
+        "isConfidential": { "type": "boolean" },
+        "submittedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "memberCentralId", "memberName", "category", "title", "description", "date", "status"]
+    },
+    "FinancialAuditEntry": {
+      "title": "FinancialAuditEntry",
+      "description": "Permanent audit log of any financial, fee or membership edit",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberCentralId": { "type": "string", "maxLength": 64 },
+        "memberName": { "type": "string", "maxLength": 200 },
+        "fieldChanged": { "type": "string", "enum": ["ASSIGNED_FEE", "PAID_FEE", "DUE_FEE", "PAYMENT_STATUS", "MEMBER_ID", "MEMBER_NAME", "MEMBER_POSITION"] },
+        "fieldNameBn": { "type": "string", "maxLength": 200 },
+        "previousValue": { "type": "string", "maxLength": 500 },
+        "newValue": { "type": "string", "maxLength": 500 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "adminName": { "type": "string", "maxLength": 200 },
+        "adminRole": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "memberCentralId", "memberName", "fieldChanged", "fieldNameBn", "previousValue", "newValue", "adminId", "adminName", "adminRole", "timestamp"]
+    },
+    "DocumentItem": {
+      "title": "DocumentItem",
+      "description": "Official uploaded institutional document or resolution PDF metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "fileName": { "type": "string", "maxLength": 300 },
+        "fileUrl": { "type": "string", "maxLength": 2000 },
+        "fileType": { "type": "string", "maxLength": 50 },
+        "fileSizeBytes": { "type": "number" },
+        "category": { "type": "string", "enum": ["RESOLUTION", "FINANCIAL_REPORT", "CONSTITUTION", "NOTICE", "ID_TEMPLATE", "OTHER"] },
+        "uploadedBy": { "type": "string", "maxLength": 200 },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedAt": { "type": "string", "maxLength": 64 },
+        "isConfidential": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "title", "fileName", "fileUrl", "category", "uploadedBy", "uploadedAt", "isConfidential"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized administrator record for RBAC",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["PRESIDENT", "GENERAL_SECRETARY", "TREASURER", "DELEGATED_ADMIN"] },
+        "centralId": { "type": "string", "maxLength": 64 },
+        "grantedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile with linked member ID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "role": { "type": "string", "enum": ["PRESIDENT", "GENERAL_SECRETARY", "TREASURER", "DELEGATED_ADMIN", "MEMBER", "GUEST"] },
+        "linkedCentralId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "BranchFundEntry": {
+      "title": "BranchFundEntry",
+      "description": "Naogaon district branch fund operating income or expense voucher entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"] },
+        "category": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "voucherRef": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "type", "category", "amount", "description", "date", "createdBy"]
+    },
+    "MonthlySubscriptionRecord": {
+      "title": "MonthlySubscriptionRecord",
+      "description": "Individual monthly subscription payment entry (200 BDT/month)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberCentralId": { "type": "string", "maxLength": 64 },
+        "memberName": { "type": "string", "maxLength": 200 },
+        "year": { "type": "number" },
+        "month": { "type": "number" },
+        "monthNameBn": { "type": "string", "maxLength": 50 },
+        "amount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "isPaid": { "type": "boolean" },
+        "paymentDate": { "type": "string", "maxLength": 64 },
+        "receiptRef": { "type": "string", "maxLength": 100 },
+        "receivedBy": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "memberCentralId", "memberName", "year", "month", "amount", "paidAmount", "isPaid", "paymentDate"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Member-submitted payment deposit receipt request awaiting verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberCentralId": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING_VERIFICATION", "VERIFIED", "REJECTED"] }
+      },
+      "required": ["id", "memberCentralId", "amount", "status"]
+    }
+  },
+  "firestore": {
+    "/members/{memberId}": {
+      "schema": "Member",
+      "description": "Verified BDP Naogaon member records with official resolution fees and committee roles"
+    },
+    "/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Financial ledger transactions including resolution fees and monthly subscriptions"
+    },
+    "/payment_requests/{requestId}": {
+      "schema": "PaymentRequest",
+      "description": "Member-submitted payment receipt requests awaiting official verification"
+    },
+    "/branch_fund_entries/{entryId}": {
+      "schema": "BranchFundEntry",
+      "description": "Naogaon branch fund income and expense ledger entries"
+    },
+    "/monthly_subscriptions/{subId}": {
+      "schema": "MonthlySubscriptionRecord",
+      "description": "Monthly subscription records tracking 200 BDT per month per member"
+    },
+    "/notices/{noticeId}": {
+      "schema": "Notice",
+      "description": "District and central notices and official circulars"
+    },
+    "/meetings/{meetingId}": {
+      "schema": "Meeting",
+      "description": "Executive and general meeting records and agendas"
+    },
+    "/assistance/{assistanceId}": {
+      "schema": "AssistanceRequest",
+      "description": "Member welfare, legal assistance and administrative grievance records"
+    },
+    "/audit_logs/{logId}": {
+      "schema": "FinancialAuditEntry",
+      "description": "Permanent immutable audit trail of financial and member record alterations"
+    },
+    "/documents/{documentId}": {
+      "schema": "DocumentItem",
+      "description": "Institutional PDF, resolution scans and official document storage metadata"
+    },
+    "/admins/{uid}": {
+      "schema": "Admin",
+      "description": "Trusted administrative role mappings"
+    },
+    "/users/{uid}": {
+      "schema": "User",
+      "description": "Registered app user profiles linked to member records"
+    }
+  }
+}

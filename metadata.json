@@ -1,0 +1,9 @@
+{
+  "name": "BDP Naogaon Web App",
+  "description": "বাংলাদেশ ডেন্টাল পরিষদ (BDP), নওগাঁ জেলা শাখার অফিশিয়াল ওয়েব পোর্টাল ও সেন্ট্রাল মেম্বারশিপ ডাটাবেজ",
+  "version": "1.0.0",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

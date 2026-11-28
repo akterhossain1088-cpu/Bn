@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="100%" height="100%">
+  <defs>
+    <linearGradient id="avatarBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f1f5f9" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="silhouetteGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#94a3b8" />
+      <stop offset="100%" stop-color="#64748b" />
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" fill="url(#avatarBg)" rx="16" />
+  <!-- Neutral Head Silhouette -->
+  <circle cx="100" cy="72" r="36" fill="url(#silhouetteGrad)" />
+  <!-- Neutral Shoulders Silhouette -->
+  <path d="M40,168 C40,128 70,120 100,120 C130,120 160,128 160,168 C160,178 150,184 140,184 L60,184 C50,184 40,178 40,168 Z" fill="url(#silhouetteGrad)" />
+</svg>

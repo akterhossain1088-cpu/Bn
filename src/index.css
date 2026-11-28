@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Universal Clean Print Stylesheet */
+@media print {
+  /* 1. Hide all non-printable chrome and interactive UI controls */
+  header,
+  footer,
+  nav,
+  button,
+  select,
+  input,
+  textarea,
+  #nav-brand,
+  #auth-dropdown,
+  .print\:hidden,
+  [data-no-print] {
+    display: none !important;
+  }
+
+  /* 2. Reset body and page background for clean paper printing */
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11pt !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* 3. Ensure containers expand naturally on print without artificial scrolling */
+  main,
+  #main-view-canvas,
+  #app {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: auto !important;
+  }
+
+  /* 4. Exact color reproduction for badges, cards and charts */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* 5. Special Mode: Digital ID Card Printing */
+  body.printing-id-card * {
+    visibility: hidden;
+  }
+  body.printing-id-card #printable-id-card,
+  body.printing-id-card #printable-id-card * {
+    visibility: visible;
+  }
+  body.printing-id-card #printable-id-card {
+    position: absolute;
+    left: 50%;
+    top: 25mm;
+    transform: translateX(-50%);
+    box-shadow: none !important;
+    border: 2px solid #064e3b !important;
+    margin: 0 auto !important;
+  }
+
+  /* 6. Page break controls */
+  .page-break-after {
+    page-break-after: always;
+  }
+  .avoid-break {
+    page-break-inside: avoid;
+  }
+
+  @page {
+    size: auto;
+    margin: 12mm 10mm;
+  }
+}

@@ -1,0 +1,122 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'akter.hossain.1088@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasAdminDoc() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function getAdminData() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        (hasAdminDoc() && getAdminData().role in ['PRESIDENT', 'GENERAL_SECRETARY', 'DELEGATED_ADMIN']) ||
+        (hasUserDoc() && getUserData().role in ['PRESIDENT', 'GENERAL_SECRETARY', 'DELEGATED_ADMIN'])
+      );
+    }
+
+    // 1. MEMBERS COLLECTION (59 Official Members)
+    // SECURE MEMBER-ONLY ACCESS: Public read access is strictly DENIED
+    // Only authenticated members and admins can read member records
+    match /members/{memberId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isSignedIn() && (
+        request.auth.uid == resource.data.linkedUid ||
+        (hasUserDoc() && (getUserData().memberCentralId == memberId || getUserData().centralId == memberId || getUserData().mobile == resource.data.mobile))
+      ));
+    }
+
+    // 2. AUDIT LOGS
+    match /audit_logs/{logId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    // 3. NOTICES, MEETINGS & DOCUMENTS (MEMBER-ONLY ACCESS)
+    match /notices/{noticeId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /meetings/{meetingId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /documents/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 4. SOCIAL WELFARE & FIELD ACTIVITIES (MEMBER-ONLY ACCESS)
+    match /activity_camps/{campId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 5. ASSISTANCE & WELFARE (MEMBER-ONLY ACCESS & ADMIN REVIEW)
+    match /assistance/{requestId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    // 6. USERS & ADMINS
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    match /admins/{adminId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 7. TRANSACTIONS & FINANCIAL RECORDS
+    match /transactions/{txId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /branch_fund/{fundId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /monthly_subscriptions/{subId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /reset_requests/{reqId} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}

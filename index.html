@@ -43,6 +43,113 @@
       }
     }
   </script>
+  <style>
+    .print-only-block,
+    .print-only-grid {
+      display: none;
+    }
+
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm 10mm;
+      }
+
+      html,
+      body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: auto !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      body.printing-monthly-sheet #app > div > header,
+      body.printing-monthly-sheet #app > div > footer,
+      body.printing-monthly-sheet .finance-non-sheet,
+      body.printing-monthly-sheet .print\:hidden,
+      body.printing-id-card #app > div > header,
+      body.printing-id-card #app > div > footer,
+      body.printing-id-card .print\:hidden {
+        display: none !important;
+      }
+
+      body.printing-monthly-sheet #app,
+      body.printing-monthly-sheet #app > div,
+      body.printing-monthly-sheet #main-view-canvas,
+      body.printing-monthly-sheet #finance-root-container {
+        background: #ffffff !important;
+        min-height: auto !important;
+        height: auto !important;
+        max-width: 100% !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: block !important;
+        overflow: visible !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet {
+        display: block !important;
+        width: 100% !important;
+        border: none !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet .overflow-x-auto {
+        overflow: visible !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet table {
+        width: 100% !important;
+        border-collapse: collapse !important;
+        font-size: 10px !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet thead {
+        display: table-header-group !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet tfoot {
+        display: table-row-group !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet tr {
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+
+      body.printing-monthly-sheet #monthly-printable-sheet th,
+      body.printing-monthly-sheet #monthly-printable-sheet td {
+        padding: 4px 6px !important;
+        border: 1px solid #cbd5e1 !important;
+      }
+
+      body.printing-monthly-sheet .print-only-block {
+        display: block !important;
+      }
+
+      body.printing-monthly-sheet .print-only-grid {
+        display: grid !important;
+      }
+
+      body.printing-monthly-sheet .sheet-summary-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+      }
+
+      body.printing-monthly-sheet .final-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+      }
+    }
+  </style>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased selection:bg-emerald-500 selection:text-white min-h-screen">
   <div id="app"></div>

@@ -3,6 +3,9 @@ import { BDP_OFFICIAL_LOGO_PATH } from '../assets/logo.ts';
 import { ACTIVITY_CAMPS } from '../data/mockData.ts';
 import { renderLoginModal } from './Header.ts';
 
+const ANDROID_APP_DOWNLOAD_URL =
+  'https://drive.google.com/file/d/1EI0g5fbTOUSUzqlzS1HrIWi4al4DnkKG/view?usp=drivesdk';
+
 export function renderPublicPortalView(onNavigate?: (tab: string) => void): HTMLElement {
   const container = document.createElement('div');
   container.className = 'w-full p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto text-slate-800';
@@ -78,6 +81,30 @@ export function renderPublicPortalView(onNavigate?: (tab: string) => void): HTML
             </div>
             <a href="tel:01723057392" class="font-mono text-emerald-900 font-bold bg-white px-3 py-1 rounded-lg border border-emerald-300 hover:bg-emerald-100">
               ০১৭২৩-০৫৭৩৯২
+            </a>
+          </div>
+        </div>
+
+        <!-- Android App Download Action Bar -->
+        <div class="pt-2">
+          <div class="p-4 rounded-xl bg-gradient-to-r from-emerald-900 to-emerald-800 border border-emerald-700 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-emerald-700/80 border border-emerald-500/60 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-2xl text-amber-300">android</span>
+              </div>
+              <div>
+                <p class="font-bold text-sm text-white">BDP নওগাঁ অফিসিয়াল Android অ্যাপ</p>
+                <p class="text-xs text-emerald-100">মোবাইলে দ্রুত ব্যবহারের জন্য অ্যান্ড্রয়েড অ্যাপ (APK) ডাউনলোড ও ইনস্টল করুন</p>
+              </div>
+            </div>
+            <a
+              href="${ANDROID_APP_DOWNLOAD_URL}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-bold text-xs sm:text-sm shadow transition-colors shrink-0"
+            >
+              <span class="material-symbols-outlined text-base">download</span>
+              <span>Android App ডাউনলোড</span>
             </a>
           </div>
         </div>

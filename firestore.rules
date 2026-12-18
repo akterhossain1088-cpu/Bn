@@ -39,6 +39,15 @@ service cloud.firestore {
       );
     }
 
+    function isFinanceAdmin() {
+      return isAdmin() || (
+        isSignedIn() && (
+          (hasAdminDoc() && getAdminData().role == 'TREASURER') ||
+          (hasUserDoc() && getUserData().role == 'TREASURER')
+        )
+      );
+    }
+
     // 1. MEMBERS COLLECTION (59 Official Members)
     // SECURE MEMBER-ONLY ACCESS: Public read access is strictly DENIED
     // Only authenticated members and admins can read member records
@@ -101,22 +110,28 @@ service cloud.firestore {
     // 7. TRANSACTIONS & FINANCIAL RECORDS
     match /transactions/{txId} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isFinanceAdmin();
     }
 
     match /branch_fund/{fundId} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isFinanceAdmin();
     }
 
     match /monthly_subscriptions/{subId} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isFinanceAdmin();
     }
 
     match /reset_requests/{reqId} {
       allow create: if true;
       allow read, update, delete: if isAdmin();
+    }
+
+    // 8. APPLICATION SETTINGS (SMS / OTP TOGGLES)
+    match /app_settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
     }
   }
 }

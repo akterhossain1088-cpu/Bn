@@ -38,6 +38,7 @@ export function renderNoticesMeetingsView(): HTMLElement {
   let activeMainTab: 'notices' | 'meetings' | 'documents' = 'notices';
   let currentCategory = 'ALL';
   let showArchived = false;
+  let smsDeliveryBanner: { type: 'success' | 'warning'; text: string } | null = null;
 
   function render() {
     const rawNotices = storage.getNotices();
@@ -106,6 +107,28 @@ export function renderNoticesMeetingsView(): HTMLElement {
           }
         </div>
       </div>
+
+      ${
+        smsDeliveryBanner
+          ? `
+        <div id="notice-sms-banner" class="p-3.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+            smsDeliveryBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }">
+          <div class="flex items-center gap-2.5">
+            <span class="material-symbols-outlined text-lg ${smsDeliveryBanner.type === 'success' ? 'text-emerald-700' : 'text-amber-700'}">
+              ${smsDeliveryBanner.type === 'success' ? 'sms' : 'warning'}
+            </span>
+            <span id="notice-sms-banner-text" class="font-semibold"></span>
+          </div>
+          <button id="dismiss-notice-sms-banner" class="p-1 text-slate-500 hover:text-slate-800">
+            <span class="material-symbols-outlined text-sm">close</span>
+          </button>
+        </div>
+      `
+          : ''
+      }
 
       <!-- Main Navigation Tabs -->
       <div class="flex items-center gap-2 border-b border-slate-200 text-xs font-bold">
@@ -564,6 +587,16 @@ export function renderNoticesMeetingsView(): HTMLElement {
       }
     `;
 
+    // SMS Banner Text & Dismiss Handler (XSS-safe textContent assignment)
+    const smsBannerTextEl = container.querySelector('#notice-sms-banner-text');
+    if (smsBannerTextEl && smsDeliveryBanner) {
+      smsBannerTextEl.textContent = smsDeliveryBanner.text;
+    }
+    container.querySelector('#dismiss-notice-sms-banner')?.addEventListener('click', () => {
+      smsDeliveryBanner = null;
+      render();
+    });
+
     // Attach Event Handlers
     container.querySelector('#tab-notices')?.addEventListener('click', () => {
       activeMainTab = 'notices';
@@ -888,9 +921,29 @@ export function renderNoticesMeetingsView(): HTMLElement {
             <input type="text" id="not-attachment" value="${existingNotice?.attachmentName || ''}" placeholder="Official_Notice.pdf" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-slate-900" />
           </div>
 
+          ${
+            !isEdit
+              ? `
+            <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+              <label class="flex items-start gap-2.5 cursor-pointer select-none">
+                <input type="checkbox" id="not-send-sms-toggle" ${
+                  storage.getSmsSettings().noticeSmsEnabled ? 'checked' : ''
+                } class="mt-0.5 w-4 h-4 rounded text-emerald-700 focus:ring-emerald-500" />
+                <div>
+                  <span class="font-bold text-emerald-950 block">সকল সদস্যের মোবাইলে Bulk SMS নোটিফিকেশন পাঠান (MRAM SMS)</span>
+                  <span class="text-[11px] text-slate-600 leading-relaxed block">
+                    চালু রাখলে বিজ্ঞপ্তি প্রকাশের সাথে সাথে নিবন্ধিত সকল সদস্যের মোবাইলে SMS পাঠানো হবে। প্রয়োজনে টিক চিহ্ন তুলে বন্ধ রাখতে পারেন।
+                  </span>
+                </div>
+              </label>
+            </div>
+          `
+              : ''
+          }
+
           <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
             <button type="button" id="cancel-not-btn" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">বাতিল</button>
-            <button type="submit" class="px-5 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold shadow">
+            <button type="submit" id="submit-notice-btn" class="px-5 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold shadow">
               ${isEdit ? 'হালনাগাদ সংরক্ষণ করুন' : 'বিজ্ঞপ্তি প্রকাশ করুন'}
             </button>
           </div>
@@ -905,6 +958,7 @@ export function renderNoticesMeetingsView(): HTMLElement {
     modal.querySelector('#notice-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const errBanner = modal.querySelector('#notice-modal-err') as HTMLElement;
+      const submitBtn = modal.querySelector('#submit-notice-btn') as HTMLButtonElement | null;
       errBanner.classList.add('hidden');
       errBanner.textContent = '';
 
@@ -917,6 +971,7 @@ export function renderNoticesMeetingsView(): HTMLElement {
       const externalUrlRaw = (modal.querySelector('#not-external-url') as HTMLInputElement).value.trim();
       const attachmentName = (modal.querySelector('#not-attachment') as HTMLInputElement).value.trim();
       const content = (modal.querySelector('#not-content') as HTMLTextAreaElement).value.trim();
+      const sendBulkSms = !isEdit && Boolean((modal.querySelector('#not-send-sms-toggle') as HTMLInputElement | null)?.checked);
 
       // Validate URL if provided
       let externalUrl: string | undefined = undefined;
@@ -932,6 +987,11 @@ export function renderNoticesMeetingsView(): HTMLElement {
           return;
         }
         externalUrl = externalUrlRaw;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = sendBulkSms ? 'বিজ্ঞপ্তি ও SMS পাঠানো হচ্ছে...' : 'সংরক্ষণ হচ্ছে...';
       }
 
       if (isEdit && existingNotice) {
@@ -959,6 +1019,30 @@ export function renderNoticesMeetingsView(): HTMLElement {
           attachmentName: attachmentName || undefined,
           isPublic: true,
         });
+
+        if (sendBulkSms) {
+          const catLabels: Record<string, string> = {
+            DISTRICT: 'জেলা শাখা নোটিশ',
+            CENTRAL: 'কেন্দ্রীয় নোটিশ',
+            EMERGENCY: 'জরুরি বিজ্ঞপ্তি',
+            EVENT: 'সাংগঠনিক অনুষ্ঠান',
+          };
+          const smsRes = await storage.sendNoticeBulkSms({
+            noticeTitle: title,
+            categoryLabel: catLabels[category] || 'বিজ্ঞপ্তি',
+          });
+          if (smsRes.ok) {
+            smsDeliveryBanner = {
+              type: 'success',
+              text: `বিজ্ঞপ্তি প্রকাশিত হয়েছে এবং ${smsRes.successCount || smsRes.recipientCount || 0} জন সদস্যের মোবাইলে Bulk SMS পাঠানো হয়েছে।`,
+            };
+          } else {
+            smsDeliveryBanner = {
+              type: 'warning',
+              text: `বিজ্ঞপ্তি প্রকাশিত হয়েছে, তবে Bulk SMS পাঠানো যায়নি: ${smsRes.error || 'গেটওয়ে সেট করা হয়নি।'}`,
+            };
+          }
+        }
       }
 
       modal.remove();

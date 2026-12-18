@@ -3,6 +3,9 @@ import { BDP_OFFICIAL_LOGO_PATH } from '../assets/logo.ts';
 import { getMemberAvatarUrl, compressImageFile } from '../assets/avatar.ts';
 import { maskEmail } from '../utils/masking.ts';
 
+const ANDROID_APP_DOWNLOAD_URL =
+  'https://drive.google.com/file/d/1EI0g5fbTOUSUzqlzS1HrIWi4al4DnkKG/view?usp=drivesdk';
+
 export function renderHeader(
   currentTab: string,
   onNavigate: (tab: string) => void
@@ -20,6 +23,7 @@ export function renderHeader(
   const isAdmin = authState.isAdmin;
   const isLoggedIn = Boolean(authState.firebaseUser);
   const isPendingApproval = authState.isPendingApproval;
+  const isOtpPending = authState.isDeviceOtpPending;
 
   header.innerHTML = `
     <!-- Top Institutional Banner & Status Bar -->
@@ -74,6 +78,13 @@ export function renderHeader(
       </div>
 
       <!-- Center Desktop Navigation Items -->
+      ${
+        isOtpPending
+          ? `<div class="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-200 text-xs font-bold">
+              <span class="material-symbols-outlined text-base">phonelink_lock</span>
+              <span>নতুন ডিভাইস OTP যাচাই প্রক্রিয়াধীন</span>
+            </div>`
+          : `
       <nav class="hidden xl:flex items-center gap-1 text-sm font-medium">
         <button data-tab="dashboard" class="nav-btn px-3 py-1.5 rounded-lg transition-colors duration-150 ${
           currentTab === 'dashboard'
@@ -150,9 +161,21 @@ export function renderHeader(
             : ''
         }
       </nav>
+      `
+      }
 
-      <!-- Right Controls: Secure Authentication Badge & Modal Trigger -->
-      <div class="flex items-center gap-3">
+      <!-- Right Controls: Android App Download, Secure Authentication Badge & Modal Trigger -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <a
+          href="${ANDROID_APP_DOWNLOAD_URL}"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="BDP নওগাঁ Android App ডাউনলোড করুন"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/80 font-bold text-xs transition-colors duration-150 shadow-sm shrink-0"
+        >
+          <span class="material-symbols-outlined text-base text-amber-300">android</span>
+          <span class="hidden sm:inline">Android App</span>
+        </a>
         ${
           isLoggedIn
             ? `
@@ -167,12 +190,14 @@ export function renderHeader(
               }" 
                    alt="User Avatar" 
                    class="w-8 h-8 rounded-full object-cover ring-2 ${
-                     isPendingApproval ? 'ring-amber-400' : 'ring-emerald-400'
+                     isOtpPending || isPendingApproval ? 'ring-amber-400' : 'ring-emerald-400'
                    } shrink-0 bg-slate-800" />
               <div class="hidden sm:block leading-tight">
                 <p class="text-xs font-bold text-white max-w-[130px] truncate">
                   ${
-                    isPendingApproval
+                    isOtpPending
+                      ? 'OTP যাচাই বাকি'
+                      : isPendingApproval
                       ? 'অপেক্ষমাণ অ্যাকাউন্ট'
                       : user
                       ? user.nameBn
@@ -181,13 +206,15 @@ export function renderHeader(
                 </p>
                 <div class="flex items-center gap-1">
                   <span class="inline-block w-1.5 h-1.5 rounded-full ${
-                    isPendingApproval ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
+                    isOtpPending || isPendingApproval ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
                   }"></span>
                   <p class="text-[10px] ${
-                    isPendingApproval ? 'text-amber-300 font-bold' : 'text-emerald-200 font-semibold'
+                    isOtpPending || isPendingApproval ? 'text-amber-300 font-bold' : 'text-emerald-200 font-semibold'
                   } truncate max-w-[120px]">
                     ${
-                      isPendingApproval
+                      isOtpPending
+                        ? 'নতুন ডিভাইস যাচাই'
+                        : isPendingApproval
                         ? 'অনুমোদনের অপেক্ষায়'
                         : isPresident
                         ? 'সভাপতি (Super Admin)'
@@ -206,7 +233,19 @@ export function renderHeader(
             <!-- Authenticated Profile Dropdown Modal -->
             <div id="auth-dropdown" class="hidden absolute right-0 mt-2 w-84 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-50 text-slate-800">
               ${
-                isPendingApproval
+                isOtpPending
+                  ? `
+                <div class="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 text-xs space-y-1 mb-2">
+                  <div class="flex items-center gap-1.5 font-bold text-amber-900">
+                    <span class="material-symbols-outlined text-base text-amber-700">phonelink_lock</span>
+                    <span>নতুন ডিভাইস OTP যাচাই বাকি</span>
+                  </div>
+                  <p class="text-[11px] leading-relaxed text-slate-600">
+                    পোর্টালের তথ্য দেখতে অনুগ্রহ করে স্ক্রিনে দেখানো ৬ সংখ্যার OTP কোডটি যাচাই করুন।
+                  </p>
+                </div>
+              `
+                  : isPendingApproval
                   ? `
                 <div class="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 text-xs space-y-1 mb-2">
                   <div class="flex items-center gap-1.5 font-bold text-amber-900">
@@ -327,6 +366,14 @@ export function renderHeader(
     <!-- Mobile Drawer / Submenu -->
     <div id="mobile-drawer" class="hidden xl:hidden bg-emerald-950 border-t border-emerald-800 px-4 py-3 space-y-2">
       <div class="grid grid-cols-2 gap-2 text-xs">
+        ${
+          isOtpPending
+            ? `
+          <div class="col-span-2 p-2.5 rounded-lg bg-amber-400/20 border border-amber-400/40 text-amber-200 font-bold text-center">
+            নতুন ডিভাইস OTP যাচাই প্রক্রিয়াধীন
+          </div>
+        `
+            : `
         <button data-tab="dashboard" class="nav-btn-mobile p-2.5 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-left font-medium flex items-center gap-2 text-white">
           <span class="material-symbols-outlined text-sm text-amber-400">dashboard</span> ড্যাশবোর্ড
         </button>
@@ -366,6 +413,18 @@ export function renderHeader(
         `
             : ''
         }
+        `
+        }
+        <a
+          href="${ANDROID_APP_DOWNLOAD_URL}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="col-span-2 p-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/80 font-bold flex items-center justify-center gap-2 transition-colors"
+        >
+          <span class="material-symbols-outlined text-base text-amber-300">android</span>
+          <span>Android App ডাউনলোড করুন</span>
+          <span class="material-symbols-outlined text-sm">download</span>
+        </a>
       </div>
     </div>
   `;

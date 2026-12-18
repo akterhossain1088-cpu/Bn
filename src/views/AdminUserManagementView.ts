@@ -30,7 +30,7 @@ const STANDARD_COMMITTEE_POSITIONS = [
 ];
 
 export class AdminUserManagementView {
-  private activeSectionTab: 'MEMBERS' | 'USERS' | 'AUDIT' = 'MEMBERS';
+  private activeSectionTab: 'MEMBERS' | 'USERS' | 'AUDIT' | 'SMS' = 'MEMBERS';
   private searchQuery: string = '';
   private filterCategory: string = 'ALL';
   private editingMember: Member | null = null;
@@ -40,6 +40,9 @@ export class AdminUserManagementView {
   private successNotice: string | null = null;
   private errorNotice: string | null = null;
   private stagedPhotoBase64: string | null = null;
+  private smsGatewayChecked: boolean = false;
+  private smsGatewayConfigured: boolean = false;
+  private smsTestFeedback: { type: 'success' | 'error'; text: string } | null = null;
 
   public render(container: HTMLElement) {
     const allMembers = storage.getMembers();
@@ -193,6 +196,18 @@ export class AdminUserManagementView {
           >
             <span class="material-symbols-outlined text-base">history</span>
             <span>৩. অডিট ট্রেইল ও লগ (${auditLogs.length})</span>
+          </button>
+
+          <button
+            class="section-tab-btn py-3 px-4 border-b-2 transition flex items-center gap-2 ${
+              this.activeSectionTab === 'SMS'
+                ? 'border-emerald-800 text-emerald-900 bg-emerald-50/60 rounded-t-xl'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }"
+            data-tab="SMS"
+          >
+            <span class="material-symbols-outlined text-base">sms</span>
+            <span>৪. SMS ও OTP সেটিংস</span>
           </button>
         </div>
 
@@ -694,6 +709,9 @@ export class AdminUserManagementView {
         `
             : ''
         }
+
+        <!-- TAB 4: MRAM SMS & OTP SETTINGS -->
+        ${this.activeSectionTab === 'SMS' ? this.renderSmsSettingsTab() : ''}
       </div>
 
       <!-- Admin Member Edit Modal -->
@@ -704,6 +722,251 @@ export class AdminUserManagementView {
     `;
 
     this.attachEvents(container);
+
+    if (this.activeSectionTab === 'SMS' && !this.smsGatewayChecked) {
+      this.smsGatewayChecked = true;
+      storage.getSmsGatewayStatus().then((status) => {
+        this.smsGatewayConfigured = Boolean(status.ok && status.configured);
+        this.render(container);
+      });
+    }
+  }
+
+  private renderSmsSettingsTab(): string {
+    const smsSettings = storage.getSmsSettings();
+    const currentMemberMobile = storage.authState.linkedMember?.mobile || '01737102609';
+
+    return `
+      <div class="space-y-5">
+        <!-- Gateway Status Banner -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-emerald-700">cell_tower</span>
+                MRAM Bulk SMS গেটওয়ে ও OTP নিয়ন্ত্রণ কেন্দ্র
+              </h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                গোপন API Key ও Sender ID সুরক্ষিতভাবে সার্ভার এনভায়রনমেন্টে (Secrets) সংরক্ষিত থাকে — কোনো পাসওয়ার্ড বা কী ব্রাউজারে আসে না।
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${
+                this.smsGatewayConfigured
+                  ? `<span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold inline-flex items-center gap-1.5">
+                      <span class="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
+                      MRAM SMS গেটওয়ে সংযুক্ত
+                    </span>`
+                  : `<span class="px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold inline-flex items-center gap-1.5">
+                      <span class="w-2 h-2 rounded-full bg-amber-600"></span>
+                      API Key কনফিগার বাকি
+                    </span>`
+              }
+              <button
+                type="button"
+                id="refresh-sms-gw-btn"
+                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-300"
+              >
+                রিফ্রেশ
+              </button>
+            </div>
+          </div>
+
+          ${
+            !this.smsGatewayConfigured
+              ? `
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-2 leading-relaxed">
+              <div class="font-bold flex items-center gap-1.5 text-amber-900">
+                <span class="material-symbols-outlined text-base">vpn_key</span>
+                <span>MRAM SMS চালু করার ধাপ (একবার করলেই যথেষ্ট):</span>
+              </div>
+              <ol class="list-decimal list-inside space-y-1 text-slate-700">
+                <li>আপনার MRAM SMS অ্যাকাউন্ট (<span class="font-mono font-semibold">mram.com.bd</span>) থেকে <strong>API Key</strong> এবং অনুমোদিত <strong>Sender ID</strong> সংগ্রহ করুন।</li>
+                <li>AI Studio-এর <strong>Settings → Secrets</strong> (অথবা Environment Variables)-এ গিয়ে দুটি ভ্যারিয়েবল যোগ করুন:
+                  <code class="px-1.5 py-0.5 bg-white border border-amber-200 rounded font-mono text-emerald-900">MRAM_SMS_API_KEY</code> ও
+                  <code class="px-1.5 py-0.5 bg-white border border-amber-200 rounded font-mono text-emerald-900">MRAM_SMS_SENDER_ID</code>
+                </li>
+                <li>অ্যাপটি পুনরায় Publish/Deploy করুন (Android APK আপডেট করার প্রয়োজন নেই)।</li>
+              </ol>
+            </div>
+          `
+              : ''
+          }
+
+          <!-- Three On/Off Toggle Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+            <!-- 1. New Device OTP -->
+            <div class="p-4 rounded-xl border ${
+              smsSettings.otpEnabled ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'
+            } flex flex-col justify-between gap-4">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900">
+                    <span class="material-symbols-outlined text-emerald-700 text-lg">phonelink_lock</span>
+                    নতুন ডিভাইস OTP SMS
+                  </span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                    smsSettings.otpEnabled
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }">
+                    ${smsSettings.otpEnabled ? 'চালু (ON)' : 'বন্ধ (OFF)'}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  নতুন ব্রাউজার বা অচেনা ডিভাইস থেকে প্রথমবার লগইন করলে সদস্যের নিবন্ধিত মোবাইলে ৬ সংখ্যার OTP SMS যাবে। একবার যাচাই হলে ওই ডিভাইস বিশ্বস্ত হিসেবে সংরক্ষিত থাকবে।
+                </p>
+              </div>
+              <button
+                type="button"
+                data-sms-toggle="otpEnabled"
+                data-next-val="${!smsSettings.otpEnabled}"
+                class="sms-setting-toggle-btn w-full py-2 px-3 rounded-xl font-bold text-xs transition shadow-sm ${
+                  smsSettings.otpEnabled
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-emerald-800 hover:bg-emerald-900 text-white'
+                }"
+              >
+                ${smsSettings.otpEnabled ? 'OTP যাচাই বন্ধ (OFF) করুন' : 'OTP যাচাই চালু (ON) করুন'}
+              </button>
+            </div>
+
+            <!-- 2. Notice Publication Bulk SMS -->
+            <div class="p-4 rounded-xl border ${
+              smsSettings.noticeSmsEnabled ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'
+            } flex flex-col justify-between gap-4">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900">
+                    <span class="material-symbols-outlined text-emerald-700 text-lg">campaign</span>
+                    বিজ্ঞপ্তিতে Bulk SMS
+                  </span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                    smsSettings.noticeSmsEnabled
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }">
+                    ${smsSettings.noticeSmsEnabled ? 'চালু (ON)' : 'বন্ধ (OFF)'}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  নতুন বিজ্ঞপ্তি প্রকাশ করার সময় ডিফল্টভাবে সকল সক্রিয় সদস্যের মোবাইলে Bulk SMS পাঠানোর অপশন চালু রাখবে। বিজ্ঞপ্তি লেখার সময়ও ইচ্ছেমতো অন/অফ করা যাবে।
+                </p>
+              </div>
+              <button
+                type="button"
+                data-sms-toggle="noticeSmsEnabled"
+                data-next-val="${!smsSettings.noticeSmsEnabled}"
+                class="sms-setting-toggle-btn w-full py-2 px-3 rounded-xl font-bold text-xs transition shadow-sm ${
+                  smsSettings.noticeSmsEnabled
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-emerald-800 hover:bg-emerald-900 text-white'
+                }"
+              >
+                ${smsSettings.noticeSmsEnabled ? 'ডিফল্ট বন্ধ (OFF) করুন' : 'ডিফল্ট চালু (ON) করুন'}
+              </button>
+            </div>
+
+            <!-- 3. Monthly Subscription SMS (Only Target Member) -->
+            <div class="p-4 rounded-xl border ${
+              smsSettings.monthlySubSmsEnabled ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'
+            } flex flex-col justify-between gap-4">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900">
+                    <span class="material-symbols-outlined text-emerald-700 text-lg">receipt_long</span>
+                    মাসিক চাঁদা SMS
+                  </span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                    smsSettings.monthlySubSmsEnabled
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }">
+                    ${smsSettings.monthlySubSmsEnabled ? 'চালু (ON)' : 'বন্ধ (OFF)'}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  মাসিক চাঁদা আদায়ের সময় <strong>শুধুমাত্র চাঁদাদানকারী সংশ্লিষ্ট সদস্যের</strong> মোবাইলে রসিদ নিশ্চিতকরণ SMS পাঠাবে। চাঁদা এন্ট্রি ফর্মেও অন/অফ অপশন থাকবে।
+                </p>
+              </div>
+              <button
+                type="button"
+                data-sms-toggle="monthlySubSmsEnabled"
+                data-next-val="${!smsSettings.monthlySubSmsEnabled}"
+                class="sms-setting-toggle-btn w-full py-2 px-3 rounded-xl font-bold text-xs transition shadow-sm ${
+                  smsSettings.monthlySubSmsEnabled
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-emerald-800 hover:bg-emerald-900 text-white'
+                }"
+              >
+                ${smsSettings.monthlySubSmsEnabled ? 'ডিফল্ট বন্ধ (OFF) করুন' : 'ডিফল্ট চালু (ON) করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Test SMS & Trusted Device Reset Tools -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <h4 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="material-symbols-outlined text-emerald-700">send</span>
+              MRAM SMS সংযোগ পরীক্ষা (Test SMS)
+            </h4>
+            <p class="text-xs text-slate-500">
+              API Key ও Sender ID সঠিকভাবে কাজ করছে কিনা যাচাই করতে একটি সচল মোবাইল নম্বরে টেস্ট SMS পাঠান।
+            </p>
+            <form id="admin-test-sms-form" class="flex items-center gap-2">
+              <input
+                type="text"
+                id="admin-test-sms-mobile"
+                value="${currentMemberMobile}"
+                placeholder="017XXXXXXXX"
+                class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
+                required
+              />
+              <button
+                type="submit"
+                id="admin-test-sms-btn"
+                class="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow transition shrink-0"
+              >
+                টেস্ট SMS পাঠান
+              </button>
+            </form>
+            ${
+              this.smsTestFeedback
+                ? `<div id="admin-test-sms-feedback" class="p-2.5 rounded-lg text-xs font-semibold border ${
+                    this.smsTestFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                      : 'bg-rose-50 border-rose-300 text-rose-800'
+                  }"></div>`
+                : ''
+            }
+          </div>
+
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3 flex flex-col justify-between">
+            <div class="space-y-2">
+              <h4 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-amber-600">devices</span>
+                আমার বিশ্বস্ত ডিভাইস তালিকা রিসেট
+              </h4>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                OTP চালু থাকা অবস্থায় আপনার নিজের অ্যাকাউন্টে নতুন ডিভাইস OTP স্ক্রিন পরীক্ষা করতে চাইলে বা নিরাপত্তার কারণে সব পুরোনো ব্রাউজার সেশন মুছতে নিচের বোতামে ক্লিক করুন।
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                id="reset-trusted-devices-btn"
+                class="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs transition inline-flex items-center gap-1.5"
+              >
+                <span class="material-symbols-outlined text-sm">restart_alt</span>
+                <span>বিশ্বস্ত ডিভাইস তালিকা রিসেট করুন</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private renderAdminEditModal(): string {
@@ -1029,12 +1292,89 @@ export class AdminUserManagementView {
     // Section Tab Switching
     container.querySelectorAll('.section-tab-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
-        const tab = (e.currentTarget as HTMLElement).dataset.tab as 'MEMBERS' | 'USERS' | 'AUDIT';
+        const tab = (e.currentTarget as HTMLElement).dataset.tab as 'MEMBERS' | 'USERS' | 'AUDIT' | 'SMS';
         if (tab) {
           this.activeSectionTab = tab;
+          if (tab === 'SMS') {
+            this.smsGatewayChecked = false;
+          }
           this.render(container);
         }
       });
+    });
+
+    // SMS Test Feedback XSS-safe textContent assignment
+    const testFeedbackEl = container.querySelector('#admin-test-sms-feedback');
+    if (testFeedbackEl && this.smsTestFeedback) {
+      testFeedbackEl.textContent = this.smsTestFeedback.text;
+    }
+
+    // Refresh MRAM SMS Gateway Status
+    container.querySelector('#refresh-sms-gw-btn')?.addEventListener('click', async () => {
+      this.smsGatewayChecked = true;
+      const status = await storage.getSmsGatewayStatus();
+      this.smsGatewayConfigured = Boolean(status.ok && status.configured);
+      this.render(container);
+    });
+
+    // SMS On/Off Toggles
+    container.querySelectorAll('.sms-setting-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        const el = e.currentTarget as HTMLButtonElement;
+        const field = el.dataset.smsToggle as 'otpEnabled' | 'noticeSmsEnabled' | 'monthlySubSmsEnabled' | undefined;
+        const nextVal = el.dataset.nextVal === 'true';
+        if (!field) return;
+
+        el.disabled = true;
+        const res = await storage.updateSmsSettings({ [field]: nextVal });
+        if (res.success) {
+          this.successNotice = 'SMS ও OTP সেটিংস সফলভাবে হালনাগাদ হয়েছে।';
+        } else {
+          this.errorNotice = res.error || 'সেটিংস সংরক্ষণ ব্যর্থ হয়েছে।';
+        }
+        this.render(container);
+      });
+    });
+
+    // Send Test SMS
+    container.querySelector('#admin-test-sms-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const mobileInput = container.querySelector('#admin-test-sms-mobile') as HTMLInputElement | null;
+      const submitBtn = container.querySelector('#admin-test-sms-btn') as HTMLButtonElement | null;
+      const mobile = mobileInput?.value.trim() || '';
+      if (!mobile) return;
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'পাঠানো হচ্ছে...';
+      }
+      const res = await storage.sendTestSms(mobile);
+      if (res.ok) {
+        this.smsTestFeedback = {
+          type: 'success',
+          text: `${res.maskedMobile} নম্বরে টেস্ট SMS সফলভাবে পাঠানো হয়েছে।`,
+        };
+      } else {
+        this.smsTestFeedback = {
+          type: 'error',
+          text: res.error || 'টেস্ট SMS পাঠানো ব্যর্থ হয়েছে।',
+        };
+      }
+      this.render(container);
+    });
+
+    // Reset Trusted Devices
+    container.querySelector('#reset-trusted-devices-btn')?.addEventListener('click', async () => {
+      if (!confirm('আপনি কি আপনার অ্যাকাউন্টের সকল বিশ্বস্ত ডিভাইস তালিকা মুছতে চান? এরপর নতুন লগইনে OTP চাইবে (যদি OTP চালু থাকে)।')) {
+        return;
+      }
+      const res = await storage.resetMyTrustedDevices();
+      if (res.success) {
+        this.successNotice = 'আপনার অ্যাকাউন্টের বিশ্বস্ত ডিভাইস তালিকা সফলভাবে রিসেট করা হয়েছে।';
+      } else {
+        this.errorNotice = res.error || 'রিসেট ব্যর্থ হয়েছে।';
+      }
+      this.render(container);
     });
 
     // Search Member

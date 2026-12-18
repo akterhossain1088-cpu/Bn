@@ -68,6 +68,15 @@ export interface UserAccount {
   notes?: string;
   photoUrl?: string;
   photoURL?: string;
+  trustedDeviceIds?: string[];
+}
+
+export interface SmsNotificationSettings {
+  otpEnabled: boolean;
+  noticeSmsEnabled: boolean;
+  monthlySubSmsEnabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface PasswordResetRequest {

@@ -12,6 +12,7 @@ import { maskEmail } from '../utils/masking.ts';
 
 export function renderFinanceView(): HTMLElement {
   const container = document.createElement('div');
+  container.id = 'finance-root-container';
   container.className = 'w-full p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto text-slate-800';
 
   // STRICT PRIVACY: Unauthenticated public visitors cannot see any financial or member records
@@ -83,7 +84,61 @@ export function renderFinanceView(): HTMLElement {
 
   const isTreasurerOrPresident = storage.canEditFinancials(currentUser?.role);
 
+  const MONTHS_BN = [
+    { num: 1, name: 'জানুয়ারি', short: 'জানু' },
+    { num: 2, name: 'ফেব্রুয়ারি', short: 'ফেব্রু' },
+    { num: 3, name: 'মার্চ', short: 'মার্চ' },
+    { num: 4, name: 'এপ্রিল', short: 'এপ্রি' },
+    { num: 5, name: 'মে', short: 'মে' },
+    { num: 6, name: 'জুন', short: 'জুন' },
+    { num: 7, name: 'জুলাই', short: 'জুলা' },
+    { num: 8, name: 'আগস্ট', short: 'আগস্ট' },
+    { num: 9, name: 'সেপ্টেম্বর', short: 'সেপ্টে' },
+    { num: 10, name: 'অক্টোবর', short: 'অক্টো' },
+    { num: 11, name: 'নভেম্বর', short: 'নভে' },
+    { num: 12, name: 'ডিসেম্বর', short: 'ডিসে' },
+  ];
+
+  const escapeHtml = (val?: string | number | null): string =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const isAdvancePaymentForMonth = (
+    paymentDate: string | undefined,
+    targetYear: number,
+    targetMonth: number
+  ): boolean => {
+    if (!paymentDate) return false;
+    const parts = paymentDate.split('-');
+    if (parts.length < 2) return false;
+    const py = Number(parts[0]);
+    const pm = Number(parts[1]);
+    if (!Number.isFinite(py) || !Number.isFinite(pm)) return false;
+    return py < targetYear || (py === targetYear && pm < targetMonth);
+  };
+
   let activeTab: 'BRANCH_FUND' | 'RESOLUTION' | 'MONTHLY' | 'OVERVIEW' | 'AUDIT' = 'BRANCH_FUND';
+  try {
+    const requestedInitialTab = sessionStorage.getItem('bdp_finance_initial_tab');
+    if (requestedInitialTab === 'MONTHLY') {
+      activeTab = 'MONTHLY';
+      sessionStorage.removeItem('bdp_finance_initial_tab');
+    }
+  } catch {}
+
+  const nowDate = new Date();
+  const runningMonth = nowDate.getMonth() + 1;
+  const runningYear = nowDate.getFullYear();
+
+  let sheetMode: 'MONTH' | 'FINAL' = 'MONTH';
+  let sheetMonth: number = runningMonth;
+  let sheetYear: number | 'ALL' = runningYear;
+  let sheetStatusFilter: 'ALL' | 'PAID' | 'DUE' = 'ALL';
+
   let branchFundFilter: 'ALL' | 'INCOME' | 'EXPENSE' | 'DELETED' = 'ALL';
   let auditSearchQuery = '';
   let activeNoticeMessage: string | null = null;
@@ -144,7 +199,7 @@ export function renderFinanceView(): HTMLElement {
 
     container.innerHTML = `
       <!-- Top Title and Subtitle -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div class="finance-non-sheet flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <div class="flex items-center gap-2">
             <h2 class="text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -185,7 +240,7 @@ export function renderFinanceView(): HTMLElement {
       ${
         activeNoticeMessage
           ? `
-        <div class="p-3.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-semibold flex items-center justify-between shadow-sm">
+        <div class="finance-non-sheet p-3.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-semibold flex items-center justify-between shadow-sm">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-emerald-800">check_circle</span>
             <span>${activeNoticeMessage}</span>
@@ -199,7 +254,7 @@ export function renderFinanceView(): HTMLElement {
       }
 
       <!-- Financial Metric Cards (Decoupled: Branch Fund vs Central Resolution) -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="finance-non-sheet grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <!-- 1. Branch Fund Balance -->
         <div class="p-4 rounded-xl bg-white border border-emerald-300 shadow-sm relative overflow-hidden">
           <div class="flex justify-between items-center text-slate-500 text-xs mb-1">
@@ -207,7 +262,7 @@ export function renderFinanceView(): HTMLElement {
             <span class="material-symbols-outlined text-emerald-700 text-xl">account_balance_wallet</span>
           </div>
           <p class="text-2xl sm:text-3xl font-extrabold text-emerald-900">৳ ${fundSummary.currentBalance.toLocaleString()}</p>
-          <p class="text-[11px] text-slate-500 mt-1">প্রারম্ভিক: ৳ ৫,০০০ + চাঁদা ও আয় - ব্যয়</p>
+          <p class="text-[11px] text-slate-500 mt-1">প্রারম্ভিক: ৳ ${fundSummary.openingBalance.toLocaleString()} + চাঁদা ও আয় - ব্যয়</p>
         </div>
 
         <!-- 2. Monthly Subscription Collection -->
@@ -242,7 +297,7 @@ export function renderFinanceView(): HTMLElement {
       </div>
 
       <!-- Navigation Subtabs -->
-      <div class="flex items-center gap-2 border-b border-slate-200 text-xs font-semibold overflow-x-auto pb-1">
+      <div class="finance-non-sheet flex items-center gap-2 border-b border-slate-200 text-xs font-semibold overflow-x-auto pb-1">
         <button data-subtab="BRANCH_FUND" class="subtab-btn px-4 py-2 rounded-t-lg transition-colors flex items-center gap-1.5 ${
           activeTab === 'BRANCH_FUND'
             ? 'bg-emerald-800 text-white font-bold'
@@ -265,7 +320,7 @@ export function renderFinanceView(): HTMLElement {
             : 'text-slate-600 hover:text-emerald-800'
         }">
           <span class="material-symbols-outlined text-sm">calendar_month</span>
-          ৩. মাসিক চাঁদা লেজার (২০০৳/মাস)
+          ৩. মাসিক চাঁদা লেজার ও শিট (২০০৳/মাস)
         </button>
         <button data-subtab="OVERVIEW" class="subtab-btn px-4 py-2 rounded-t-lg transition-colors flex items-center gap-1.5 ${
           activeTab === 'OVERVIEW'
@@ -298,7 +353,10 @@ export function renderFinanceView(): HTMLElement {
           fundSummary,
           fundEntries,
           visibleMonthlySubscriptions,
-          pendingTxns
+          pendingTxns,
+          allMembers,
+          monthlySubscriptions,
+          isLeadership
         )}
       </div>
     `;
@@ -309,6 +367,80 @@ export function renderFinanceView(): HTMLElement {
         activeTab = (e.currentTarget as HTMLElement).getAttribute('data-subtab') as any;
         render();
       });
+    });
+
+    // Monthly & Final Sheet Toolbar Listeners
+    container.querySelector('#sheet-mode-month')?.addEventListener('click', () => {
+      if (!isLeadership) return;
+      sheetMode = 'MONTH';
+      if (sheetYear === 'ALL') sheetYear = runningYear;
+      render();
+    });
+
+    container.querySelector('#sheet-mode-final')?.addEventListener('click', () => {
+      if (!isLeadership) return;
+      sheetMode = 'FINAL';
+      render();
+    });
+
+    container.querySelector('#sheet-month-select')?.addEventListener('change', (e) => {
+      if (!isLeadership) return;
+      const val = Number((e.target as HTMLSelectElement).value);
+      if (val >= 1 && val <= 12) {
+        sheetMonth = val;
+        render();
+      }
+    });
+
+    container.querySelector('#sheet-year-select')?.addEventListener('change', (e) => {
+      if (!isLeadership) return;
+      const rawVal = (e.target as HTMLSelectElement).value;
+      sheetYear = rawVal === 'ALL' ? 'ALL' : Number(rawVal) || runningYear;
+      render();
+    });
+
+    container.querySelectorAll('.sheet-filter-btn').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        const f = (e.currentTarget as HTMLElement).getAttribute('data-sheet-filter') as
+          | 'ALL'
+          | 'PAID'
+          | 'DUE'
+          | null;
+        if (f) {
+          sheetStatusFilter = f;
+          render();
+        }
+      });
+    });
+
+    container.querySelector('#print-monthly-sheet-btn')?.addEventListener('click', () => {
+      const originalTitle = document.title;
+      const effectiveMode = isLeadership ? sheetMode : 'MONTH';
+      const targetYear = isLeadership ? (sheetYear === 'ALL' ? runningYear : sheetYear) : runningYear;
+      const targetMonth = isLeadership ? sheetMonth : runningMonth;
+      const monthInfo = MONTHS_BN.find((m) => m.num === targetMonth) || MONTHS_BN[0];
+
+      document.title =
+        effectiveMode === 'FINAL'
+          ? `BDP-Naogaon-Final-Account-${sheetYear === 'ALL' ? 'All-Years' : sheetYear}`
+          : `BDP-Naogaon-Monthly-Sheet-${monthInfo.name}-${targetYear}`;
+
+      document.body.classList.add('printing-monthly-sheet');
+
+      let cleaned = false;
+      const cleanupPrint = () => {
+        if (cleaned) return;
+        cleaned = true;
+        document.body.classList.remove('printing-monthly-sheet');
+        document.title = originalTitle;
+      };
+
+      window.addEventListener('afterprint', cleanupPrint, { once: true });
+      try {
+        window.print();
+      } finally {
+        setTimeout(cleanupPrint, 2500);
+      }
     });
 
     container.querySelector('#dismiss-finance-notice-btn')?.addEventListener('click', () => {
@@ -385,6 +517,17 @@ export function renderFinanceView(): HTMLElement {
       showRecordMonthlySubscriptionModal(allMembers);
     });
 
+    // Monthly subscription delete trigger
+    container.querySelectorAll('.delete-monthly-sub-btn').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        const subId = (e.currentTarget as HTMLElement).getAttribute('data-sub-id');
+        if (subId) {
+          const sub = monthlySubscriptions.find((item) => item.id === subId);
+          if (sub) showDeleteMonthlySubscriptionModal(sub);
+        }
+      });
+    });
+
     // Edit resolution fee trigger
     container.querySelectorAll('.quick-edit-finance-btn').forEach((b) => {
       b.addEventListener('click', (e) => {
@@ -435,13 +578,560 @@ export function renderFinanceView(): HTMLElement {
     }
   }
 
+  function renderMonthlyAndFinalSheet(
+    allMembersRaw: Member[],
+    allSubsRaw: MonthlySubscriptionRecord[],
+    fundSummary: ReturnType<typeof storage.getBranchFundSummary>,
+    fundEntries: BranchFundEntry[],
+    isLeadership: boolean
+  ): string {
+    const activePaidSubs = allSubsRaw.filter(
+      (s) =>
+        s &&
+        !(s as any).isDeleted &&
+        (s.isPaid || (Number(s.paidAmount) || 0) >= (Number(s.amount) || 200)) &&
+        (Number(s.paidAmount ?? s.amount) || 0) > 0
+    );
+
+    const effectiveMode: 'MONTH' | 'FINAL' = isLeadership ? sheetMode : 'MONTH';
+    const targetMonth = isLeadership ? sheetMonth : runningMonth;
+    const targetYear = isLeadership ? (sheetYear === 'ALL' ? runningYear : sheetYear) : runningYear;
+
+    const runningMonthInfo = MONTHS_BN.find((m) => m.num === runningMonth) || MONTHS_BN[0];
+    const targetMonthInfo = MONTHS_BN.find((m) => m.num === targetMonth) || MONTHS_BN[0];
+
+    const availableYearsSet = new Set<number>([
+      runningYear - 1,
+      runningYear,
+      runningYear + 1,
+      ...activePaidSubs.map((s) => Number(s.year)).filter((y) => Number.isFinite(y) && y >= 2020),
+    ]);
+    const availableYears = Array.from(availableYearsSet).sort((a, b) => a - b);
+
+    const generatedAtStr = new Date().toLocaleString('bn-BD', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    if (effectiveMode === 'FINAL' && isLeadership) {
+      const yearScopedSubs =
+        sheetYear === 'ALL'
+          ? activePaidSubs
+          : activePaidSubs.filter((s) => Number(s.year) === Number(sheetYear));
+
+      const yearLabel =
+        sheetYear === 'ALL' ? 'সকল বছর (সর্বমোট সমন্বিত)' : `${sheetYear} ইং (বার্ষিক সমন্বিত)`;
+
+      const yearFilteredEntries = fundEntries.filter((e) => {
+        if (!e || e.isDeleted) return false;
+        if (sheetYear === 'ALL') return true;
+        return String(e.date || '').startsWith(String(sheetYear));
+      });
+      const yearOtherIncome = yearFilteredEntries
+        .filter((e) => e.type === 'INCOME')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const yearExpenses = yearFilteredEntries
+        .filter((e) => e.type === 'EXPENSE')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const yearSubscriptionIncome = yearScopedSubs.reduce(
+        (sum, s) => sum + (Number(s.paidAmount ?? s.amount) || 0),
+        0
+      );
+
+      const totalAssignedResolution = allMembersRaw.reduce(
+        (sum, m) => sum + (m.assignedResolutionFee ?? 20000),
+        0
+      );
+      const totalPaidResolution = allMembersRaw.reduce(
+        (sum, m) => sum + (m.paidResolutionFee || 0),
+        0
+      );
+      const totalDueResolution = Math.max(0, totalAssignedResolution - totalPaidResolution);
+
+      const memberRows = allMembersRaw.map((m, idx) => {
+        const subsForMember = yearScopedSubs
+          .filter((s) => s.memberCentralId === m.centralId)
+          .sort((a, b) => Number(a.year) * 12 + Number(a.month) - (Number(b.year) * 12 + Number(b.month)));
+
+        const runningSubs = activePaidSubs.filter(
+          (s) =>
+            s.memberCentralId === m.centralId &&
+            Number(s.year) === runningYear &&
+            Number(s.month) === runningMonth
+        );
+        const isRunningPaid = runningSubs.length > 0;
+        const isRunningAdvance = runningSubs.some((s) =>
+          isAdvancePaymentForMonth(s.paymentDate, runningYear, runningMonth)
+        );
+
+        const totalPaidAmount = subsForMember.reduce(
+          (sum, s) => sum + (Number(s.paidAmount ?? s.amount) || 0),
+          0
+        );
+        const resPaid = m.paidResolutionFee || 0;
+        const resDue = Math.max(0, (m.assignedResolutionFee ?? 20000) - resPaid);
+
+        return {
+          idx: idx + 1,
+          member: m,
+          subsForMember,
+          totalPaidMonths: subsForMember.length,
+          totalPaidAmount,
+          isRunningPaid,
+          isRunningAdvance,
+          resPaid,
+          resDue,
+        };
+      });
+
+      const runningPaidTotalCount = memberRows.filter((r) => r.isRunningPaid).length;
+      const runningDueTotalCount = memberRows.length - runningPaidTotalCount;
+
+      const filteredFinalRows = memberRows.filter((r) => {
+        if (sheetStatusFilter === 'PAID') return r.isRunningPaid;
+        if (sheetStatusFilter === 'DUE') return !r.isRunningPaid;
+        return true;
+      });
+
+      const sumDisplayedMonths = filteredFinalRows.reduce((s, r) => s + r.totalPaidMonths, 0);
+      const sumDisplayedMonthlyAmt = filteredFinalRows.reduce((s, r) => s + r.totalPaidAmount, 0);
+      const sumDisplayedResPaid = filteredFinalRows.reduce((s, r) => s + r.resPaid, 0);
+      const sumDisplayedResDue = filteredFinalRows.reduce((s, r) => s + r.resDue, 0);
+
+      return `
+        <div id="monthly-printable-sheet" class="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
+          <!-- Toolbar (Hidden in Print) -->
+          <div class="print:hidden flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                <button id="sheet-mode-month" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-emerald-900">
+                  মাস-ওয়ারি হিসাব ও শিট
+                </button>
+                <button id="sheet-mode-final" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-emerald-800 text-white shadow-sm">
+                  ফাইনাল সমন্বিত হিসাব শিট
+                </button>
+              </div>
+
+              <select id="sheet-year-select" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800">
+                <option value="ALL" ${sheetYear === 'ALL' ? 'selected' : ''}>সকল বছর (সর্বমোট)</option>
+                ${availableYears
+                  .map(
+                    (y) =>
+                      `<option value="${y}" ${sheetYear === y ? 'selected' : ''}>${y} ইং</option>`
+                  )
+                  .join('')}
+              </select>
+
+              <div class="inline-flex items-center gap-1 rounded-lg bg-slate-50 p-1 border border-slate-200">
+                <button data-sheet-filter="ALL" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                  sheetStatusFilter === 'ALL' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-200'
+                }">সব (${memberRows.length})</button>
+                <button data-sheet-filter="PAID" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                  sheetStatusFilter === 'PAID' ? 'bg-emerald-800 text-white' : 'text-emerald-800 hover:bg-emerald-100'
+                }">চলতি মাসে পরিশোধিত (${runningPaidTotalCount})</button>
+                <button data-sheet-filter="DUE" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                  sheetStatusFilter === 'DUE' ? 'bg-rose-800 text-white' : 'text-rose-800 hover:bg-rose-100'
+                }">চলতি মাসে বাকি (${runningDueTotalCount})</button>
+              </div>
+            </div>
+
+            <button id="print-monthly-sheet-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-sm transition-all shrink-0">
+              <span class="material-symbols-outlined text-base">print</span>
+              <span>ফাইনাল হিসাব প্রিন্ট / PDF</span>
+            </button>
+          </div>
+
+          <!-- Printable Institutional Letterhead -->
+          <div class="border-b-2 border-emerald-800 pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div>
+              <p class="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">বাংলাদেশ ডেন্টাল পরিষদ (BDP) — নওগাঁ জেলা শাখা</p>
+              <h3 class="text-lg sm:text-xl font-extrabold text-slate-900">
+                ফাইনাল সমন্বিত আর্থিক ও মাসিক চাঁদা হিসাব শিট
+              </h3>
+              <p class="text-xs text-slate-600 font-semibold mt-0.5">
+                হিসাবকাল: ${escapeHtml(yearLabel)} • চলতি মাস: ${runningMonthInfo.name} ${runningYear} • মোট সদস্য: ${allMembersRaw.length} জন
+              </p>
+            </div>
+            <div class="text-left sm:text-right text-[11px] text-slate-500">
+              <p>প্রস্তুতকারক: <strong class="text-slate-800">${escapeHtml(currentUser?.nameBn || 'দায়িত্বপ্রাপ্ত কর্মকর্তা')}</strong></p>
+              <p>তারিখ ও সময়: <span class="font-mono text-slate-700">${escapeHtml(generatedAtStr)}</span></p>
+            </div>
+          </div>
+
+          <!-- Final Financial Summary Boxes (Branch Fund + Separated Resolution Fee) -->
+          <div class="final-summary-grid grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+              <div class="flex items-center justify-between border-b border-emerald-200 pb-1">
+                <span class="font-extrabold text-emerald-950">১. নওগাঁ জেলা শাখা তহবিল সারসংক্ষেপ</span>
+                <span class="text-[10px] font-mono font-bold text-emerald-800">DISTRICT BRANCH FUND</span>
+              </div>
+              <div class="grid grid-cols-2 gap-x-4 gap-y-1">
+                <div class="flex justify-between"><span class="text-slate-600">প্রারম্ভিক স্থিতি:</span><strong class="font-mono">৳ ${fundSummary.openingBalance.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">মাসিক চাঁদা (${sheetYear === 'ALL' ? 'সর্বমোট' : sheetYear}):</span><strong class="font-mono text-emerald-800">৳ ${yearSubscriptionIncome.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">অন্যান্য শাখা আয়:</span><strong class="font-mono text-emerald-800">+ ৳ ${yearOtherIncome.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">মোট শাখা ব্যয়:</span><strong class="font-mono text-rose-700">- ৳ ${yearExpenses.toLocaleString()}</strong></div>
+              </div>
+              <div class="pt-1 border-t border-emerald-300 flex justify-between items-center font-extrabold text-emerald-950">
+                <span>বর্তমান নিট শাখা তহবিল ব্যালেন্স (সর্বমোট):</span>
+                <span class="font-mono text-sm">৳ ${fundSummary.currentBalance.toLocaleString()}</span>
+              </div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+              <div class="flex items-center justify-between border-b border-blue-200 pb-1">
+                <span class="font-extrabold text-blue-950">২. কেন্দ্রীয় রেজুলেশন ফি (পৃথক তহবিল)</span>
+                <span class="text-[10px] font-mono font-bold text-blue-800">20,000 BDT / MEMBER</span>
+              </div>
+              <div class="grid grid-cols-2 gap-x-4 gap-y-1">
+                <div class="flex justify-between"><span class="text-slate-600">মোট ধার্যকৃত ফি:</span><strong class="font-mono">৳ ${totalAssignedResolution.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">মোট আদায়কৃত ফি:</span><strong class="font-mono text-emerald-800">৳ ${totalPaidResolution.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">মোট বকেয়া ফি:</span><strong class="font-mono text-amber-800">৳ ${totalDueResolution.toLocaleString()}</strong></div>
+                <div class="flex justify-between"><span class="text-slate-600">চলতি মাস (${runningMonthInfo.short}):</span><strong class="font-mono text-emerald-900">${runningPaidTotalCount}/${memberRows.length} পরিশোধিত</strong></div>
+              </div>
+              <p class="pt-1 border-t border-blue-200 text-[10px] text-blue-900 font-medium">
+                * কেন্দ্রীয় রেজুলেশন ফি (২০,০০০৳) জেলা শাখা তহবিল থেকে সম্পূর্ণ পৃথক সংরক্ষিত হিসাব।
+              </p>
+            </div>
+          </div>
+
+          <!-- 59 Members Final Consolidated Ledger Table -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse border border-slate-200">
+              <thead>
+                <tr class="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
+                  <th class="py-2 px-2.5 border border-slate-200 text-center w-10">ক্র.</th>
+                  <th class="py-2 px-2.5 border border-slate-200">আইডি</th>
+                  <th class="py-2 px-2.5 border border-slate-200">সদস্যের নাম ও পদবি</th>
+                  <th class="py-2 px-2.5 border border-slate-200">পরিশোধিত মাসসমূহ</th>
+                  <th class="py-2 px-2.5 border border-slate-200 text-center">মাস</th>
+                  <th class="py-2 px-2.5 border border-slate-200 text-right">মাসিক জমা</th>
+                  <th class="py-2 px-2.5 border border-slate-200 text-center">চলতি মাস (${runningMonthInfo.short})</th>
+                  <th class="py-2 px-2.5 border border-slate-200 text-right">রেজুলেশন (জমা / বকেয়া)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filteredFinalRows.length === 0
+                    ? `<tr><td colspan="8" class="py-8 text-center text-slate-500">নির্বাচিত ফিল্টারে কোনো সদস্য পাওয়া যায়নি।</td></tr>`
+                    : filteredFinalRows
+                        .map((row) => {
+                          const paidMonthsText =
+                            row.subsForMember.length === 0
+                              ? '<span class="text-slate-400">কোনো মাস জমা নেই</span>'
+                              : row.subsForMember
+                                  .map((s) => {
+                                    const mObj = MONTHS_BN.find((m) => m.num === Number(s.month));
+                                    const shortM = mObj ? mObj.short : s.monthNameBn;
+                                    const yrShort = String(s.year).slice(-2);
+                                    const adv = isAdvancePaymentForMonth(
+                                      s.paymentDate,
+                                      Number(s.year),
+                                      Number(s.month)
+                                    );
+                                    return `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] mr-1 mb-0.5 ${
+                                      adv
+                                        ? 'bg-blue-50 text-blue-900 border border-blue-200'
+                                        : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                                    }">${escapeHtml(shortM)}'${escapeHtml(yrShort)}${adv ? ' (অগ্রিম)' : ''}</span>`;
+                                  })
+                                  .join('');
+
+                          const runningBadge = row.isRunningAdvance
+                            ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-300">অগ্রিম পরিশোধিত</span>'
+                            : row.isRunningPaid
+                            ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">পরিশোধিত</span>'
+                            : '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">বকেয়া</span>';
+
+                          return `
+                          <tr class="hover:bg-slate-50">
+                            <td class="py-1.5 px-2.5 border border-slate-200 text-center font-mono text-slate-600">${row.idx}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 font-mono font-bold text-emerald-900 whitespace-nowrap">${escapeHtml(row.member.centralId)}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200">
+                              <span class="font-bold text-slate-900 block leading-snug">${escapeHtml(row.member.nameBn)}</span>
+                              <span class="text-[10px] text-slate-500 block">${escapeHtml(row.member.committeePosition)}</span>
+                            </td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 leading-tight">${paidMonthsText}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 text-center font-mono font-bold whitespace-nowrap">${row.totalPaidMonths}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 text-right font-mono font-bold text-emerald-900 whitespace-nowrap">৳ ${row.totalPaidAmount.toLocaleString()}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 text-center whitespace-nowrap">${runningBadge}</td>
+                            <td class="py-1.5 px-2.5 border border-slate-200 text-right font-mono whitespace-nowrap">
+                              <span class="font-bold text-emerald-800">৳ ${row.resPaid.toLocaleString()}</span>
+                              <span class="text-slate-400 mx-0.5">/</span>
+                              <span class="${row.resDue > 0 ? 'text-amber-800 font-semibold' : 'text-emerald-700 font-semibold'}">${
+                            row.resDue > 0 ? `৳ ${row.resDue.toLocaleString()}` : '০'
+                          }</span>
+                            </td>
+                          </tr>
+                        `;
+                        })
+                        .join('')
+                }
+              </tbody>
+              <tfoot>
+                <tr class="bg-emerald-50 font-extrabold text-slate-900 border-t-2 border-emerald-700">
+                  <td colspan="4" class="py-2 px-2.5 border border-slate-200 text-right">সর্বমোট (${filteredFinalRows.length} জন সদস্য):</td>
+                  <td class="py-2 px-2.5 border border-slate-200 text-center font-mono">${sumDisplayedMonths} মাস</td>
+                  <td class="py-2 px-2.5 border border-slate-200 text-right font-mono text-emerald-950">৳ ${sumDisplayedMonthlyAmt.toLocaleString()}</td>
+                  <td class="py-2 px-2.5 border border-slate-200 text-center font-mono text-[11px]">${runningPaidTotalCount}/${memberRows.length}</td>
+                  <td class="py-2 px-2.5 border border-slate-200 text-right font-mono text-[11px]">৳ ${sumDisplayedResPaid.toLocaleString()} / ৳ ${sumDisplayedResDue.toLocaleString()}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <!-- Official Signature Block for Print -->
+          <div class="print-only-grid grid-cols-3 gap-8 pt-10 text-center text-xs text-slate-800">
+            <div class="pt-2 border-t border-slate-400">
+              <p class="font-bold">অর্থ সম্পাদক / কোষাধ্যক্ষ</p>
+              <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+            </div>
+            <div class="pt-2 border-t border-slate-400">
+              <p class="font-bold">সাধারণ সম্পাদক</p>
+              <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+            </div>
+            <div class="pt-2 border-t border-slate-400">
+              <p class="font-bold">সভাপতি</p>
+              <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // MONTHLY MODE:
+    // - Ordinary members: strictly locked to current/running month & year ONLY
+    // - Leadership: can inspect ANY month & year across all 59 members
+    const monthMemberRows = allMembersRaw.map((m, idx) => {
+      const matchingSubs = activePaidSubs.filter(
+        (s) =>
+          s.memberCentralId === m.centralId &&
+          Number(s.year) === targetYear &&
+          Number(s.month) === targetMonth
+      );
+      const isPaid = matchingSubs.length > 0;
+      const isAdvance = matchingSubs.some((s) =>
+        isAdvancePaymentForMonth(s.paymentDate, targetYear, targetMonth)
+      );
+      const paidAmount = matchingSubs.reduce(
+        (sum, s) => sum + (Number(s.paidAmount ?? s.amount) || 0),
+        0
+      );
+      const primarySub = matchingSubs[0] || null;
+      return {
+        idx: idx + 1,
+        member: m,
+        isPaid,
+        isAdvance,
+        paidAmount,
+        paymentDate: primarySub?.paymentDate || '',
+        receiptRef: primarySub?.receiptRef || '',
+      };
+    });
+
+    const totalPaidMembersCount = monthMemberRows.filter((r) => r.isPaid).length;
+    const totalAdvanceMembersCount = monthMemberRows.filter((r) => r.isAdvance).length;
+    const totalDueMembersCount = monthMemberRows.length - totalPaidMembersCount;
+    const totalCollectedThisMonth = monthMemberRows.reduce((sum, r) => sum + r.paidAmount, 0);
+
+    const filteredMonthRows = monthMemberRows.filter((r) => {
+      if (sheetStatusFilter === 'PAID') return r.isPaid;
+      if (sheetStatusFilter === 'DUE') return !r.isPaid;
+      return true;
+    });
+
+    const isRunningMonthView = targetYear === runningYear && targetMonth === runningMonth;
+
+    return `
+      <div id="monthly-printable-sheet" class="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
+        <!-- Toolbar (Hidden in Print) -->
+        <div class="print:hidden flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div class="flex flex-wrap items-center gap-2">
+            ${
+              isLeadership
+                ? `
+              <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                <button id="sheet-mode-month" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-emerald-800 text-white shadow-sm">
+                  মাস-ওয়ারি হিসাব ও শিট
+                </button>
+                <button id="sheet-mode-final" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-emerald-900">
+                  ফাইনাল সমন্বিত হিসাব শিট
+                </button>
+              </div>
+
+              <select id="sheet-month-select" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800">
+                ${MONTHS_BN.map(
+                  (m) =>
+                    `<option value="${m.num}" ${targetMonth === m.num ? 'selected' : ''}>${m.name}</option>`
+                ).join('')}
+              </select>
+
+              <select id="sheet-year-select" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800">
+                ${availableYears
+                  .map(
+                    (y) =>
+                      `<option value="${y}" ${targetYear === y ? 'selected' : ''}>${y} ইং</option>`
+                  )
+                  .join('')}
+              </select>
+            `
+                : `
+              <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs font-bold">
+                <span class="material-symbols-outlined text-base text-emerald-700">calendar_today</span>
+                <span>চলতি মাস: ${targetMonthInfo.name} ${targetYear} — সকল সদস্যের মাসিক চাঁদার অবস্থা</span>
+              </div>
+            `
+            }
+
+            <div class="inline-flex items-center gap-1 rounded-lg bg-slate-50 p-1 border border-slate-200">
+              <button data-sheet-filter="ALL" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                sheetStatusFilter === 'ALL' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-200'
+              }">সব (${monthMemberRows.length})</button>
+              <button data-sheet-filter="PAID" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                sheetStatusFilter === 'PAID' ? 'bg-emerald-800 text-white' : 'text-emerald-800 hover:bg-emerald-100'
+              }">পরিশোধিত (${totalPaidMembersCount})</button>
+              <button data-sheet-filter="DUE" class="sheet-filter-btn px-2.5 py-1 rounded text-[11px] font-bold ${
+                sheetStatusFilter === 'DUE' ? 'bg-rose-800 text-white' : 'text-rose-800 hover:bg-rose-100'
+              }">বাকি আছে (${totalDueMembersCount})</button>
+            </div>
+          </div>
+
+          <button id="print-monthly-sheet-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-sm transition-all shrink-0">
+            <span class="material-symbols-outlined text-base">print</span>
+            <span>${isLeadership ? 'মাসিক শিট প্রিন্ট / PDF' : 'চলতি মাসের শিট প্রিন্ট / PDF'}</span>
+          </button>
+        </div>
+
+        <!-- Printable Institutional Letterhead -->
+        <div class="border-b-2 border-emerald-800 pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <p class="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">বাংলাদেশ ডেন্টাল পরিষদ (BDP) — নওগাঁ জেলা শাখা</p>
+            <h3 class="text-lg sm:text-xl font-extrabold text-slate-900">
+              ${isRunningMonthView ? 'চলতি মাসের' : `${targetMonthInfo.name} ${targetYear} মাসের`} মাসিক চাঁদা আদায় শিট (${targetMonthInfo.name} ${targetYear})
+            </h3>
+            <p class="text-xs text-slate-600 font-semibold mt-0.5">
+              নির্ধারিত চাঁদার হার: ২০০/- টাকা/সদস্য • অগ্রিম পরিশোধসহ মোট ${monthMemberRows.length} জন সদস্যের তালিকা
+            </p>
+          </div>
+          <div class="text-left sm:text-right text-[11px] text-slate-500">
+            <p>সদস্য / প্রস্তুতকারক: <strong class="text-slate-800">${escapeHtml(currentUser?.nameBn || 'অনুমোদিত সদস্য')}</strong></p>
+            <p>তারিখ ও সময়: <span class="font-mono text-slate-700">${escapeHtml(generatedAtStr)}</span></p>
+          </div>
+        </div>
+
+        <!-- Summary Strip -->
+        <div class="sheet-summary-grid grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <span class="text-[11px] text-slate-500 block font-medium">মোট সদস্য</span>
+            <span class="text-base font-extrabold text-slate-900 font-mono">${monthMemberRows.length} জন</span>
+          </div>
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+            <span class="text-[11px] text-emerald-800 block font-medium">পরিশোধ করেছেন</span>
+            <span class="text-base font-extrabold text-emerald-900 font-mono">${totalPaidMembersCount} জন${
+      totalAdvanceMembersCount > 0 ? ` <span class="text-[11px] text-blue-800">(অগ্রিম ${totalAdvanceMembersCount})</span>` : ''
+    }</span>
+          </div>
+          <div class="p-3 rounded-xl bg-rose-50 border border-rose-200">
+            <span class="text-[11px] text-rose-800 block font-medium">বাকি / বকেয়া</span>
+            <span class="text-base font-extrabold text-rose-800 font-mono">${totalDueMembersCount} জন</span>
+          </div>
+          <div class="p-3 rounded-xl bg-emerald-100 border border-emerald-300">
+            <span class="text-[11px] text-emerald-950 font-bold block">মোট আদায় (${targetMonthInfo.name})</span>
+            <span class="text-base font-black text-emerald-950 font-mono">৳ ${totalCollectedThisMonth.toLocaleString()}</span>
+          </div>
+        </div>
+
+        <!-- 59 Members Running / Selected Month Table -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs border-collapse border border-slate-200">
+            <thead>
+              <tr class="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
+                <th class="py-2 px-2.5 border border-slate-200 text-center w-12">ক্র.নং</th>
+                <th class="py-2 px-2.5 border border-slate-200">সেন্ট্রাল আইডি</th>
+                <th class="py-2 px-2.5 border border-slate-200">সদস্যের নাম ও পদবি</th>
+                <th class="py-2 px-2.5 border border-slate-200 text-center">মাস ও বছর</th>
+                <th class="py-2 px-2.5 border border-slate-200 text-center">স্ট্যাটাস</th>
+                <th class="py-2 px-2.5 border border-slate-200 text-right">পরিমাণ</th>
+                <th class="py-2 px-2.5 border border-slate-200">জমার তারিখ ও রসিদ নং</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredMonthRows.length === 0
+                  ? `<tr><td colspan="7" class="py-8 text-center text-slate-500">নির্বাচিত ফিল্টারে কোনো সদস্য পাওয়া যায়নি।</td></tr>`
+                  : filteredMonthRows
+                      .map((r) => {
+                        const statusHtml = r.isAdvance
+                          ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-300">অগ্রিম পরিশোধিত</span>'
+                          : r.isPaid
+                          ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">পরিশোধিত</span>'
+                          : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">বকেয়া</span>';
+
+                        return `
+                        <tr class="hover:bg-slate-50 ${r.isPaid ? '' : 'bg-rose-50/20'}">
+                          <td class="py-1.5 px-2.5 border border-slate-200 text-center font-mono text-slate-600">${r.idx}</td>
+                          <td class="py-1.5 px-2.5 border border-slate-200 font-mono font-bold text-emerald-900 whitespace-nowrap">${escapeHtml(r.member.centralId)}</td>
+                          <td class="py-1.5 px-2.5 border border-slate-200">
+                            <span class="font-bold text-slate-900 block">${escapeHtml(r.member.nameBn)}</span>
+                            <span class="text-[10px] text-slate-500">${escapeHtml(r.member.committeePosition)}</span>
+                          </td>
+                          <td class="py-1.5 px-2.5 border border-slate-200 text-center font-semibold text-slate-700 whitespace-nowrap">${targetMonthInfo.name} ${targetYear}</td>
+                          <td class="py-1.5 px-2.5 border border-slate-200 text-center whitespace-nowrap">${statusHtml}</td>
+                          <td class="py-1.5 px-2.5 border border-slate-200 text-right font-mono font-bold whitespace-nowrap ${
+                            r.isPaid ? 'text-emerald-900' : 'text-slate-400'
+                          }">${r.isPaid ? `৳ ${r.paidAmount.toLocaleString()}` : '৳ ০'}</td>
+                          <td class="py-1.5 px-2.5 border border-slate-200 font-mono text-[11px] text-slate-600 whitespace-nowrap">${
+                            r.isPaid
+                              ? `${escapeHtml(r.paymentDate || '—')}${r.receiptRef ? ` • ${escapeHtml(r.receiptRef)}` : ''}`
+                              : '—'
+                          }</td>
+                        </tr>
+                      `;
+                      })
+                      .join('')
+              }
+            </tbody>
+            <tfoot>
+              <tr class="bg-emerald-50 font-extrabold text-slate-900 border-t-2 border-emerald-700">
+                <td colspan="5" class="py-2 px-2.5 border border-slate-200 text-right">মোট আদায় (${totalPaidMembersCount} / ${monthMemberRows.length} জন পরিশোধিত):</td>
+                <td class="py-2 px-2.5 border border-slate-200 text-right font-mono text-emerald-950">৳ ${totalCollectedThisMonth.toLocaleString()}</td>
+                <td class="py-2 px-2.5 border border-slate-200 text-[11px] text-slate-600">${totalDueMembersCount} জন বাকি</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- Official Signature Block for Print -->
+        <div class="print-only-grid grid-cols-3 gap-8 pt-10 text-center text-xs text-slate-800">
+          <div class="pt-2 border-t border-slate-400">
+            <p class="font-bold">অর্থ সম্পাদক / কোষাধ্যক্ষ</p>
+            <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+          </div>
+          <div class="pt-2 border-t border-slate-400">
+            <p class="font-bold">সাধারণ সম্পাদক</p>
+            <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+          </div>
+          <div class="pt-2 border-t border-slate-400">
+            <p class="font-bold">সভাপতি</p>
+            <p class="text-[10px] text-slate-500">BDP নওগাঁ জেলা শাখা</p>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderActiveTabContent(
     allMembers: Member[],
     allTransactions: PaymentTransaction[],
     fundSummary: ReturnType<typeof storage.getBranchFundSummary>,
     fundEntries: BranchFundEntry[],
     monthlySubscriptions: MonthlySubscriptionRecord[],
-    pendingTxns: PaymentTransaction[]
+    pendingTxns: PaymentTransaction[],
+    allMembersRaw: Member[],
+    allMonthlySubsRaw: MonthlySubscriptionRecord[],
+    isLeadership: boolean
   ): string {
     // 1. BRANCH FUND TAB (আয় ও ব্যয় ব্যবস্থাপনা)
     if (activeTab === 'BRANCH_FUND') {
@@ -793,12 +1483,14 @@ export function renderFinanceView(): HTMLElement {
     // 3. MONTHLY SUBSCRIPTION TAB (200 BDT/MONTH)
     if (activeTab === 'MONTHLY') {
       return `
-        <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
+        ${renderMonthlyAndFinalSheet(allMembersRaw, allMonthlySubsRaw, fundSummary, fundEntries, isLeadership)}
+
+        <div class="finance-non-sheet bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h3 class="font-bold text-sm text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-emerald-700">calendar_month</span>
-                মাসিক চাঁদা লেজার (Monthly Subscription - 200 BDT/Month)
+                ${isLeadership ? 'মাসিক চাঁদা ভাউচার এন্ট্রি ও ইতিহাস (সকল সদস্য)' : 'আমার ব্যক্তিগত মাসিক চাঁদার রসিদ ইতিহাস'}
               </h3>
               <p class="text-xs text-slate-500">
                 প্রতি সদস্যের নিয়মিত চাঁদা ২০০/- টাকা/মাস • নওগাঁ জেলা শাখা তহবিলে সরাসরি জমা
@@ -829,6 +1521,7 @@ export function renderFinanceView(): HTMLElement {
                   <th class="py-2.5 px-3">আদায়কৃত টাকা</th>
                   <th class="py-2.5 px-3">রসিদ / মেমো নং</th>
                   <th class="py-2.5 px-3">আদায়কারী</th>
+                  ${isTreasurerOrPresident ? '<th class="py-2.5 px-3 text-right">কার্যক্রম</th>' : ''}
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -836,7 +1529,7 @@ export function renderFinanceView(): HTMLElement {
                   monthlySubscriptions.length === 0
                     ? `
                   <tr>
-                    <td colspan="8" class="py-8 text-center text-slate-500 text-xs">
+                    <td colspan="${isTreasurerOrPresident ? 9 : 8}" class="py-8 text-center text-slate-500 text-xs">
                       বর্তমানে কোনো মাসিক চাঁদা ভাউচার রেকর্ড নেই।
                     </td>
                   </tr>
@@ -845,14 +1538,25 @@ export function renderFinanceView(): HTMLElement {
                         .map(
                           (sub) => `
                   <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="py-2.5 px-3 font-mono text-slate-600">${sub.paymentDate}</td>
+                    <td class="py-2.5 px-3 font-mono text-slate-600">${sub.paymentDate || '—'}</td>
                     <td class="py-2.5 px-3 font-bold text-slate-900">${sub.memberName}</td>
                     <td class="py-2.5 px-3 font-mono font-bold text-emerald-900">${sub.memberCentralId}</td>
                     <td class="py-2.5 px-3 font-semibold text-slate-800">${sub.monthNameBn} ${sub.year}</td>
                     <td class="py-2.5 px-3 font-mono">৳ ${sub.amount}</td>
-                    <td class="py-2.5 px-3 font-mono font-bold text-emerald-800">৳ ${sub.paidAmount.toLocaleString()}</td>
+                    <td class="py-2.5 px-3 font-mono font-bold text-emerald-800">৳ ${(Number(sub.paidAmount) || 0).toLocaleString()}</td>
                     <td class="py-2.5 px-3 font-mono text-slate-600">${sub.receiptRef || 'ক্যাশ মেমো'}</td>
                     <td class="py-2.5 px-3 text-slate-600">${sub.receivedBy || 'অর্থ সম্পাদক'}</td>
+                    ${
+                      isTreasurerOrPresident
+                        ? `
+                      <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                        <button data-sub-id="${sub.id}" class="delete-monthly-sub-btn px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold text-[11px] border border-rose-300 transition-colors" title="ভুল বা দ্বৈত এন্ট্রি মুছে ফেলুন">
+                          মুছুন
+                        </button>
+                      </td>
+                    `
+                        : ''
+                    }
                   </tr>
                 `
                         )
@@ -1606,6 +2310,22 @@ export function renderFinanceView(): HTMLElement {
             <input type="text" id="sub-notes" placeholder="নগদ বা ডিজিটাল মাধ্যম" class="w-full bg-white border border-slate-300 rounded-lg p-2" />
           </div>
 
+          <div class="p-3 bg-blue-50/70 border border-blue-200 rounded-xl">
+            <label class="flex items-start gap-2.5 cursor-pointer select-none">
+              <input type="checkbox" id="sub-send-sms-toggle" ${
+                storage.getSmsSettings().monthlySubSmsEnabled ? 'checked' : ''
+              } class="mt-0.5 w-4 h-4 rounded text-emerald-700 focus:ring-emerald-500" />
+              <div>
+                <span class="font-bold text-slate-900 block">সংশ্লিষ্ট সদস্যের মোবাইলে চাঁদা প্রাপ্তি নিশ্চিতকরণ SMS পাঠান (MRAM SMS)</span>
+                <span class="text-[11px] text-slate-600 leading-relaxed block">
+                  চালু রাখলে শুধুমাত্র নির্বাচিত এই সদস্যের মোবাইলে নিশ্চিতকরণ SMS পাঠানো হবে (অন্য সদস্যদের পাঠানো হবে না)।
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <div id="monthly-sub-error" class="hidden p-3 bg-rose-50 border border-rose-300 rounded-xl text-[11px] text-rose-800 font-semibold"></div>
+
           <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-950">
             <strong>শাখা তহবিল সমন্বয়:</strong> এই এন্ট্রিটি স্বয়ংক্রিয়ভাবে নওগাঁ জেলা শাখা তহবিলের 'মাসিক চাঁদা আয়' খাতে যোগ হবে এবং অডিট ট্রেইলে সংরক্ষিত থাকবে।
           </div>
@@ -1614,7 +2334,7 @@ export function renderFinanceView(): HTMLElement {
             <button type="button" id="cancel-monthly-sub-modal" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
               বাতিল
             </button>
-            <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold shadow">
+            <button type="submit" id="submit-monthly-sub-btn" class="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold shadow">
               চাঁদা রসিদ সংরক্ষণ করুন
             </button>
           </div>
@@ -1627,8 +2347,16 @@ export function renderFinanceView(): HTMLElement {
     modal.querySelector('#close-monthly-sub-modal')?.addEventListener('click', () => modal.remove());
     modal.querySelector('#cancel-monthly-sub-modal')?.addEventListener('click', () => modal.remove());
 
+    const errorBox = modal.querySelector('#monthly-sub-error') as HTMLElement | null;
+    const submitBtn = modal.querySelector('#submit-monthly-sub-btn') as HTMLButtonElement | null;
+
     modal.querySelector('#monthly-sub-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (errorBox) {
+        errorBox.classList.add('hidden');
+        errorBox.textContent = '';
+      }
+
       const select = modal.querySelector('#sub-member-select') as HTMLSelectElement;
       const memberCentralId = select.value;
       const memberName = select.selectedOptions[0]?.dataset.name || '';
@@ -1639,14 +2367,23 @@ export function renderFinanceView(): HTMLElement {
       const paidAmount = Number((modal.querySelector('#sub-amount') as HTMLInputElement).value);
       const receiptRef = (modal.querySelector('#sub-receipt-ref') as HTMLInputElement).value.trim();
       const notes = (modal.querySelector('#sub-notes') as HTMLInputElement).value.trim();
+      const sendSmsChecked = Boolean((modal.querySelector('#sub-send-sms-toggle') as HTMLInputElement | null)?.checked);
 
       if (!memberCentralId) {
-        alert('অনুগ্রহ করে সদস্য নির্বাচন করুন।');
+        if (errorBox) {
+          errorBox.textContent = 'অনুগ্রহ করে সদস্য নির্বাচন করুন।';
+          errorBox.classList.remove('hidden');
+        }
         return;
       }
 
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = sendSmsChecked ? 'সংরক্ষণ ও SMS পাঠানো হচ্ছে...' : 'সংরক্ষণ হচ্ছে...';
+      }
+
       const user = storage.getCurrentUser();
-      await storage.recordMonthlySubscription({
+      const res = await storage.recordMonthlySubscription({
         memberCentralId,
         memberName,
         year,
@@ -1661,8 +2398,124 @@ export function renderFinanceView(): HTMLElement {
         notes,
       });
 
+      if (!res.success) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'চাঁদা রসিদ সংরক্ষণ করুন';
+        }
+        if (errorBox) {
+          errorBox.textContent = res.error || 'মাসিক চাঁদা সংরক্ষণ ব্যর্থ হয়েছে।';
+          errorBox.classList.remove('hidden');
+        }
+        return;
+      }
+
+      let smsFeedback = '';
+      if (sendSmsChecked) {
+        const smsRes = await storage.sendMonthlySubscriptionSms({
+          memberCentralId,
+          monthNameBn,
+          year,
+          paidAmount,
+          receiptRef,
+        });
+        if (smsRes.ok) {
+          smsFeedback = ` এবং সংশ্লিষ্ট সদস্যের মোবাইলে (${smsRes.maskedMobile}) নিশ্চিতকরণ SMS পাঠানো হয়েছে।`;
+        } else {
+          smsFeedback = ` (তবে SMS পাঠানো যায়নি: ${smsRes.error || 'গেটওয়ে সেট করা হয়নি'})`;
+        }
+      }
+
       modal.remove();
-      activeNoticeMessage = `${memberName}-এর ${monthNameBn} ${year}-এর মাসিক চাঁদা (৳ ${paidAmount}) সফলভাবে গৃহীত হয়েছে।`;
+      activeNoticeMessage = `${memberName}-এর ${monthNameBn} ${year}-এর মাসিক চাঁদা (৳ ${paidAmount.toLocaleString()}) সফলভাবে গৃহীত হয়ে নওগাঁ জেলা শাখা তহবিলে যুক্ত হয়েছে${smsFeedback}`;
+      render();
+    });
+  }
+
+  // --- Modal: Delete Monthly Subscription Entry ---
+  function showDeleteMonthlySubscriptionModal(sub: MonthlySubscriptionRecord) {
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-sm text-slate-800';
+
+    modal.innerHTML = `
+      <div class="bg-white border border-rose-300 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl text-xs">
+        <div class="flex items-center justify-between border-b border-rose-100 pb-3">
+          <div class="flex items-center gap-2 text-rose-700">
+            <span class="material-symbols-outlined">delete_forever</span>
+            <h3 class="font-bold text-base text-slate-900">মাসিক চাঁদা এন্ট্রি মুছে ফেলুন</h3>
+          </div>
+          <button id="close-delete-sub-modal" class="text-slate-400 hover:text-slate-700">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+
+        <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+          <p><span class="text-slate-500">সদস্যের নাম:</span> <strong class="text-slate-900">${sub.memberName}</strong> (<span class="font-mono text-emerald-900">${sub.memberCentralId}</span>)</p>
+          <p><span class="text-slate-500">মাস ও বছর:</span> <strong class="text-slate-900">${sub.monthNameBn} ${sub.year}</strong></p>
+          <p><span class="text-slate-500">আদায়কৃত টাকা:</span> <strong class="font-mono text-base text-rose-700">৳ ${(Number(sub.paidAmount) || 0).toLocaleString()}</strong></p>
+          <p><span class="text-slate-500">তারিখ ও রসিদ:</span> <span class="font-mono text-slate-700">${sub.paymentDate || '—'} • ${sub.receiptRef || 'ক্যাশ মেমো'}</span></p>
+        </div>
+
+        <form id="delete-sub-form" class="space-y-3">
+          <div>
+            <label class="block text-slate-800 font-semibold mb-1">মুছে ফেলার কারণ (অডিট ট্রেইলে সংরক্ষিত হবে):</label>
+            <input type="text" id="delete-sub-reason" value="ভুল / দ্বৈত এন্ট্রি অপসারণ" placeholder="যেমন: ভুল বা দ্বৈত এন্ট্রি" class="w-full bg-white border border-rose-300 rounded-lg p-2.5 text-slate-900 focus:ring-2 focus:ring-rose-500" required />
+          </div>
+
+          <div id="delete-sub-error" class="hidden p-2.5 bg-rose-50 border border-rose-300 rounded-lg text-[11px] text-rose-800 font-semibold"></div>
+
+          <p class="text-[11px] text-slate-500 leading-relaxed">
+            * এন্ট্রিটি মুছে ফেললে এটি মাসিক চাঁদা লেজার এবং নওগাঁ জেলা শাখা তহবিলের মোট হিসাব থেকে বাদ পড়বে এবং অডিট ট্রেইলে রেকর্ড থাকবে।
+          </p>
+
+          <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+            <button type="button" id="cancel-delete-sub-modal" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
+              বাতিল
+            </button>
+            <button type="submit" id="confirm-delete-sub-btn" class="px-5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold shadow">
+              স্থায়ীভাবে মুছে ফেলুন
+            </button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    modal.querySelector('#close-delete-sub-modal')?.addEventListener('click', () => modal.remove());
+    modal.querySelector('#cancel-delete-sub-modal')?.addEventListener('click', () => modal.remove());
+
+    const errEl = modal.querySelector('#delete-sub-error') as HTMLElement | null;
+    const confirmBtn = modal.querySelector('#confirm-delete-sub-btn') as HTMLButtonElement | null;
+
+    modal.querySelector('#delete-sub-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (errEl) {
+        errEl.classList.add('hidden');
+        errEl.textContent = '';
+      }
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'মুছে ফেলা হচ্ছে...';
+      }
+
+      const reason = (modal.querySelector('#delete-sub-reason') as HTMLInputElement).value.trim();
+      const res = await storage.deleteMonthlySubscription(sub.id, reason);
+
+      if (!res.success) {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'স্থায়ীভাবে মুছে ফেলুন';
+        }
+        if (errEl) {
+          errEl.textContent = res.error || 'এন্ট্রি মুছে ফেলা ব্যর্থ হয়েছে।';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+
+      modal.remove();
+      activeNoticeMessage = `${sub.memberName}-এর ${sub.monthNameBn} ${sub.year}-এর মাসিক চাঁদা (৳ ${(Number(sub.paidAmount) || 0).toLocaleString()}) সফলভাবে মুছে ফেলা হয়েছে এবং শাখা তহবিল হালনাগাদ হয়েছে।`;
       render();
     });
   }

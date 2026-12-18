@@ -16,6 +16,7 @@ import {
   BranchFundEntry,
   MonthlySubscriptionRecord,
   MemberVerificationStatus,
+  SmsNotificationSettings,
 } from '../types/bdp.ts';
 import {
   INITIAL_MEMBERS,
@@ -43,10 +44,12 @@ import {
   getDocs,
   updateDoc,
   deleteDoc,
+  deleteField,
   onSnapshot,
   query,
   where,
   orderBy,
+  arrayUnion,
   Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -75,6 +78,9 @@ const STORAGE_KEYS = {
   RESET_REQUESTS: 'bdp_naogaon_v5_reset_requests',
   BRANCH_FUND: 'bdp_naogaon_v5_branch_fund_entries',
   MONTHLY_SUBS: 'bdp_naogaon_v5_monthly_subscriptions',
+  DEVICE_ID: 'bdp_naogaon_device_id',
+  TRUSTED_UIDS: 'bdp_naogaon_trusted_uids',
+  SMS_SETTINGS: 'bdp_naogaon_sms_settings',
 };
 
 const INITIAL_AUDIT_LOGS: FinancialAuditEntry[] = [
@@ -123,6 +129,11 @@ export interface AuthState {
   isGeneralSecretary: boolean;
   isCloudConnected: boolean;
   isLoading: boolean;
+  isDeviceOtpPending: boolean;
+  otpMaskedMobile?: string;
+  otpError?: string;
+  otpSending?: boolean;
+  otpCooldownUntil?: number;
 }
 
 export class StorageManager {
@@ -130,6 +141,8 @@ export class StorageManager {
   private firestoreUnsubscribers: Unsubscribe[] = [];
 
   private resetRequests: PasswordResetRequest[] = [];
+  private activeOtpToken: string | null = null;
+  private smsSettingsUnsub: Unsubscribe | null = null;
 
   // Public authState accessible by views
   public authState: AuthState = {
@@ -146,6 +159,7 @@ export class StorageManager {
     isGeneralSecretary: false,
     isCloudConnected: false,
     isLoading: true,
+    isDeviceOtpPending: false,
   };
 
   constructor() {
@@ -194,7 +208,8 @@ export class StorageManager {
         this.authState.firebaseUser = user;
         this.authState.isCloudConnected = true;
 
-        const isMasterAdmin = user.email === 'akter.hossain.1088@gmail.com';
+        const isMasterAdmin = (user.email || '').toLowerCase() === 'akter.hossain.1088@gmail.com';
+        this.authState.linkedMember = null;
 
         let userAcc: UserAccount | null = null;
         try {
@@ -206,45 +221,104 @@ export class StorageManager {
           console.warn('Could not fetch user doc:', e);
         }
 
-        if (!userAcc && isMasterAdmin) {
+        if (isMasterAdmin) {
+          const needsRepair =
+            !userAcc ||
+            userAcc.memberCentralId !== 'BDP-NAO-001' ||
+            userAcc.centralId !== 'BDP-NAO-001' ||
+            userAcc.role !== 'PRESIDENT' ||
+            userAcc.status !== 'APPROVED';
+
           userAcc = {
+            ...(userAcc || {}),
             uid: user.uid,
-            email: user.email || '',
+            email: user.email || 'akter.hossain.1088@gmail.com',
             mobile: '01737102609',
             memberCentralId: 'BDP-NAO-001',
+            centralId: 'BDP-NAO-001',
+            nameBn: 'মোঃ আকতার হোসেন',
             memberNameBn: 'মোঃ আকতার হোসেন',
+            committeePosition: 'সভাপতি',
             role: 'PRESIDENT',
             status: 'APPROVED',
-            createdAt: new Date().toISOString(),
+            createdAt: userAcc?.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-            authProvider: 'google',
+            authProvider: userAcc?.authProvider || 'google',
           };
+
+          if (needsRepair) {
+            try {
+              await setDoc(doc(db, 'users', user.uid), sanitizeFirestorePayload(userAcc), { merge: true });
+            } catch (e) {
+              console.warn('Could not repair master admin user doc:', e);
+            }
+          }
         }
 
         this.authState.userAccount = userAcc;
-        const role = userAcc?.role || (isMasterAdmin ? 'PRESIDENT' : 'MEMBER');
+        const role = isMasterAdmin ? 'PRESIDENT' : (userAcc?.role || 'MEMBER');
         this.authState.role = role;
         this.authState.isAdmin = role === 'PRESIDENT' || role === 'GENERAL_SECRETARY' || role === 'DELEGATED_ADMIN' || isMasterAdmin;
         this.authState.isPresident = role === 'PRESIDENT' || isMasterAdmin;
         this.authState.isGeneralSecretary = role === 'GENERAL_SECRETARY';
-        this.authState.isTreasurer = role === 'TREASURER';
+        this.authState.isTreasurer = !isMasterAdmin && role === 'TREASURER';
         this.authState.isPendingApproval = !isMasterAdmin && (userAcc?.status === 'PENDING_APPROVAL' || userAcc?.status === 'REJECTED' || !userAcc?.status);
         this.authState.isSuspended = Boolean(!isMasterAdmin && userAcc?.status === 'SUSPENDED');
         this.authState.mustChangePassword = Boolean(!isMasterAdmin && userAcc?.mustChangePassword);
 
-        // Resolve member strictly - NEVER fallback to President
+        // Resolve member strictly - NEVER fallback to wrong member
         const resolvedMember = this.getCurrentMember();
         this.authState.linkedMember = resolvedMember;
         this.authState.isLoading = false;
 
-        // Auto-heal bidirectional link if authenticated member is resolved
-        if (resolvedMember && user) {
-          if (!resolvedMember.linkedUid || resolvedMember.linkedUid !== user.uid) {
+        // Auto-heal bidirectional link safely
+        if (isMasterAdmin && user) {
+          try {
+            await updateDoc(doc(db, 'members', 'BDP-NAO-001'), { linkedUid: user.uid });
+          } catch (e) {}
+
+          // Remove President's UID from any other member records where old updateMember bug copied it
+          try {
+            const pollutedSnap = await getDocs(query(collection(db, 'members'), where('linkedUid', '==', user.uid)));
+            const usersSnap = await getDocs(collection(db, 'users'));
+            const allCloudUsers: UserAccount[] = [];
+            usersSnap.forEach((uDoc) => allCloudUsers.push(uDoc.data() as UserAccount));
+
+            const pollutedIds: string[] = [];
+            for (const mDoc of pollutedSnap.docs) {
+              if (mDoc.id !== 'BDP-NAO-001') {
+                pollutedIds.push(mDoc.id);
+                const realOwner = allCloudUsers.find(
+                  (u) => u.uid && u.uid !== user.uid && (u.memberCentralId === mDoc.id || u.centralId === mDoc.id)
+                );
+                await updateDoc(doc(db, 'members', mDoc.id), {
+                  linkedUid: realOwner?.uid ? realOwner.uid : deleteField(),
+                });
+              }
+            }
+
+            if (pollutedIds.length > 0) {
+              const cachedMembers = this.getMembers().map((m) => {
+                if (m.centralId === 'BDP-NAO-001') return { ...m, linkedUid: user.uid };
+                if (pollutedIds.includes(m.centralId) && m.linkedUid === user.uid) {
+                  const cleaned = { ...m };
+                  delete cleaned.linkedUid;
+                  return cleaned;
+                }
+                return m;
+              });
+              localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(cachedMembers));
+            }
+          } catch (e) {
+            console.warn('Could not clean up polluted linkedUid fields:', e);
+          }
+        } else if (resolvedMember && user) {
+          if (!resolvedMember.linkedUid) {
             try {
               await updateDoc(doc(db, 'members', resolvedMember.centralId), { linkedUid: user.uid });
             } catch (e) {}
           }
-          if (userAcc && userAcc.memberCentralId !== resolvedMember.centralId) {
+          if (userAcc && !userAcc.memberCentralId) {
             try {
               await updateDoc(doc(db, 'users', user.uid), {
                 memberCentralId: resolvedMember.centralId,
@@ -254,9 +328,34 @@ export class StorageManager {
           }
         }
 
+        // Load SMS settings and evaluate whether new device OTP is required
+        await this.fetchSmsSettingsOnce();
+        this.attachSmsSettingsListener();
+
+        const currentSmsSettings = this.getSmsSettings();
+        const shouldCheckOtp =
+          currentSmsSettings.otpEnabled &&
+          !this.authState.isPendingApproval &&
+          !this.authState.isSuspended &&
+          !this.isDeviceTrusted(user.uid, userAcc);
+
+        if (shouldCheckOtp) {
+          const gwStatus = await this.getSmsGatewayStatus();
+          if (gwStatus.ok && gwStatus.configured) {
+            this.authState.isDeviceOtpPending = true;
+            this.authState.otpError = undefined;
+            this.notify();
+            await this.requestDeviceOtp();
+            return;
+          }
+        }
+
+        this.authState.isDeviceOtpPending = false;
         this.attachRealtimeListeners();
         this.performInitialMigration();
       } else {
+        this.activeOtpToken = null;
+        this.detachSmsSettingsListener();
         this.authState = {
           firebaseUser: null,
           userAccount: null,
@@ -271,6 +370,11 @@ export class StorageManager {
           isGeneralSecretary: false,
           isCloudConnected: false,
           isLoading: false,
+          isDeviceOtpPending: false,
+          otpMaskedMobile: undefined,
+          otpError: undefined,
+          otpSending: false,
+          otpCooldownUntil: undefined,
         };
         this.detachRealtimeListeners();
       }
@@ -305,7 +409,12 @@ export class StorageManager {
 
   public canEditFinancials(userOrRole?: any): boolean {
     if (typeof userOrRole === 'string') {
-      return userOrRole === 'PRESIDENT' || userOrRole === 'TREASURER' || userOrRole === 'GENERAL_SECRETARY';
+      return (
+        userOrRole === 'PRESIDENT' ||
+        userOrRole === 'TREASURER' ||
+        userOrRole === 'GENERAL_SECRETARY' ||
+        userOrRole === 'DELEGATED_ADMIN'
+      );
     }
     return this.authState.isAdmin || this.authState.isTreasurer;
   }
@@ -1000,9 +1109,24 @@ export class StorageManager {
   public async logout() {
     try {
       await signOut(auth);
+      this.activeOtpToken = null;
+      this.detachSmsSettingsListener();
       this.authState.role = 'GUEST';
       this.authState.firebaseUser = null;
       this.authState.userAccount = null;
+      this.authState.linkedMember = null;
+      this.authState.isAdmin = false;
+      this.authState.isPresident = false;
+      this.authState.isGeneralSecretary = false;
+      this.authState.isTreasurer = false;
+      this.authState.isPendingApproval = false;
+      this.authState.isSuspended = false;
+      this.authState.mustChangePassword = false;
+      this.authState.isDeviceOtpPending = false;
+      this.authState.otpMaskedMobile = undefined;
+      this.authState.otpError = undefined;
+      this.authState.otpSending = false;
+      this.authState.otpCooldownUntil = undefined;
       this.notify();
       return { success: true };
     } catch (error: any) {
@@ -1060,10 +1184,29 @@ export class StorageManager {
 
           // Also update currentUserAccount if current user doc changed
           if (this.authState.firebaseUser) {
+            const isMasterAdmin = (this.authState.firebaseUser.email || '').toLowerCase() === 'akter.hossain.1088@gmail.com';
             const myUserDoc = cloudUsers.find((u) => u.uid === this.authState.firebaseUser?.uid);
             if (myUserDoc) {
-              this.authState.userAccount = myUserDoc;
-              this.authState.isSuspended = Boolean(myUserDoc.status === 'SUSPENDED');
+              if (isMasterAdmin) {
+                this.authState.userAccount = {
+                  ...myUserDoc,
+                  memberCentralId: 'BDP-NAO-001',
+                  centralId: 'BDP-NAO-001',
+                  nameBn: 'মোঃ আকতার হোসেন',
+                  memberNameBn: 'মোঃ আকতার হোসেন',
+                  committeePosition: 'সভাপতি',
+                  role: 'PRESIDENT',
+                  status: 'APPROVED',
+                };
+                this.authState.isSuspended = false;
+              } else {
+                this.authState.userAccount = myUserDoc;
+                this.authState.isSuspended = Boolean(myUserDoc.status === 'SUSPENDED');
+              }
+              const refreshedMember = this.getCurrentMember();
+              if (refreshedMember) {
+                this.authState.linkedMember = refreshedMember;
+              }
             }
           }
 
@@ -1091,25 +1234,25 @@ export class StorageManager {
 
       // 4. Realtime listener for Branch Fund
       const unsubFund = onSnapshot(collection(db, 'branch_fund'), (snapshot) => {
-        if (!snapshot.empty) {
-          const fundEntries: BranchFundEntry[] = [];
-          snapshot.forEach((d) => {
-            fundEntries.push({ ...(d.data() as BranchFundEntry), id: d.id });
-          });
-          localStorage.setItem(STORAGE_KEYS.BRANCH_FUND, JSON.stringify(fundEntries));
-          this.notify();
-        }
+        const fundEntries: BranchFundEntry[] = [];
+        snapshot.forEach((d) => {
+          fundEntries.push({ ...(d.data() as BranchFundEntry), id: d.id });
+        });
+        fundEntries.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+        localStorage.setItem(STORAGE_KEYS.BRANCH_FUND, JSON.stringify(fundEntries));
+        this.notify();
       }, (err) => console.warn('Realtime fund listener:', err.message));
       this.firestoreUnsubscribers.push(unsubFund);
 
       // 5. Realtime listener for Monthly Subscriptions
       const unsubSubs = onSnapshot(collection(db, 'monthly_subscriptions'), (snapshot) => {
-        if (!snapshot.empty) {
-          const subs: MonthlySubscriptionRecord[] = [];
-          snapshot.forEach((d) => subs.push(d.data() as MonthlySubscriptionRecord));
-          localStorage.setItem(STORAGE_KEYS.MONTHLY_SUBS, JSON.stringify(subs));
-          this.notify();
-        }
+        const subs: MonthlySubscriptionRecord[] = [];
+        snapshot.forEach((d) => {
+          subs.push({ ...(d.data() as MonthlySubscriptionRecord), id: d.id });
+        });
+        subs.sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || '') || (b.year - a.year) || (b.month - a.month));
+        localStorage.setItem(STORAGE_KEYS.MONTHLY_SUBS, JSON.stringify(subs));
+        this.notify();
       }, (err) => console.warn('Realtime subs listener:', err.message));
       this.firestoreUnsubscribers.push(unsubSubs);
 
@@ -1294,11 +1437,15 @@ export class StorageManager {
   }
 
   public getCurrentMember(): Member | null {
-    if (this.authState.linkedMember) return this.authState.linkedMember;
-
     const userAcc = this.authState.userAccount;
     const fbUser = this.authState.firebaseUser;
     if (!userAcc && !fbUser) return null;
+
+    // Master Admin is ALWAYS canonically resolved to President (BDP-NAO-001)
+    if ((fbUser?.email || '').toLowerCase() === 'akter.hossain.1088@gmail.com') {
+      const president = this.getMemberById('BDP-NAO-001');
+      if (president) return president;
+    }
 
     // 1. Search by memberCentralId or centralId on userAccount
     if (userAcc?.memberCentralId) {
@@ -1323,12 +1470,15 @@ export class StorageManager {
       if (byMob) return byMob;
     }
 
-    // 4. Search by email (e.g. Master Admin)
+    // 4. Search by email
     const email = userAcc?.email || fbUser?.email;
     if (email) {
       const byEmail = this.getMemberById(email);
       if (byEmail) return byEmail;
     }
+
+    // Fallback to cached linkedMember only if still set for same user
+    if (this.authState.linkedMember) return this.authState.linkedMember;
 
     // Strictly return null - NEVER fallback to President
     return null;
@@ -1350,7 +1500,7 @@ export class StorageManager {
       centralId: existing.centralId,
       category: updates.category || existing.category,
       serial: existing.serial,
-      linkedUid: updates.linkedUid || existing.linkedUid || (this.authState.firebaseUser?.uid ? this.authState.firebaseUser.uid : undefined),
+      linkedUid: updates.linkedUid !== undefined ? updates.linkedUid : existing.linkedUid,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1492,24 +1642,36 @@ export class StorageManager {
   public getBranchFundSummary(arg?: any) {
     const rawEntries = this.getBranchFundEntries();
     const entries = Array.isArray(rawEntries) ? rawEntries : [];
-    let totalIncome = 0;
+    let otherIncome = 0;
     let totalExpense = 0;
     for (const e of entries) {
       if (!e || e.isDeleted) continue;
       const amt = Number(e.amount) || 0;
-      if (e.type === 'INCOME') totalIncome += amt;
+      if (e.type === 'INCOME') otherIncome += amt;
       else totalExpense += amt;
     }
-    const balance = totalIncome - totalExpense;
+
+    const rawSubs = this.getMonthlySubscriptions();
+    const subs = Array.isArray(rawSubs) ? rawSubs : [];
+    let subscriptionIncome = 0;
+    for (const s of subs) {
+      if (!s || (s as any).isDeleted) continue;
+      const paid = Number(s.paidAmount ?? s.amount) || 0;
+      if (paid > 0) subscriptionIncome += paid;
+    }
+
+    const openingBalance = 0;
+    const totalIncome = subscriptionIncome + otherIncome;
+    const balance = openingBalance + totalIncome - totalExpense;
     return {
       totalIncome,
       totalExpense,
       totalExpenses: totalExpense,
       balance,
       currentBalance: balance,
-      openingBalance: 0,
-      subscriptionIncome: 0,
-      otherIncome: 0,
+      openingBalance,
+      subscriptionIncome,
+      otherIncome,
       entriesCount: entries.length,
     };
   }
@@ -1571,34 +1733,144 @@ export class StorageManager {
     const subs = this.getMonthlySubscriptions(memberId);
     let totalAssigned = 0;
     let totalPaid = 0;
+    let totalPaidMonths = 0;
+    let totalDueMonths = 0;
     for (const s of subs) {
-      totalAssigned += s.amount;
-      totalPaid += s.paidAmount;
+      if (!s || (s as any).isDeleted) continue;
+      const amt = Number(s.amount) || 200;
+      const paid = Number(s.paidAmount) || 0;
+      totalAssigned += amt;
+      totalPaid += paid;
+      if (s.isPaid || paid >= amt) {
+        totalPaidMonths += 1;
+      } else {
+        totalDueMonths += 1;
+      }
     }
     const due = Math.max(0, totalAssigned - totalPaid);
     return {
       totalAssigned,
       totalPaid,
-      totalPaidMonths: 0,
+      totalPaidMonths,
       totalPaidAmount: totalPaid,
       totalDue: due,
-      totalDueMonths: 0,
+      totalDueMonths,
       totalDueAmount: due,
       records: subs,
     };
   }
 
   public async recordMonthlySubscription(record: Omit<MonthlySubscriptionRecord, 'id'>): Promise<{ success: boolean; error?: string }> {
+    if (!this.canEditFinancials()) {
+      return { success: false, error: 'মাসিক চাঁদা এন্ট্রি করার অনুমতি আপনার নেই।' };
+    }
+    if (!record.memberCentralId) {
+      return { success: false, error: 'অনুগ্রহ করে সঠিক সদস্য নির্বাচন করুন।' };
+    }
+    const paidAmount = Number(record.paidAmount) || 0;
+    if (paidAmount <= 0) {
+      return { success: false, error: 'আদায়কৃত টাকার পরিমাণ ০ এর বেশি হতে হবে।' };
+    }
+
+    const list = this.getMonthlySubscriptions();
+    const duplicate = list.find(
+      (s) =>
+        s &&
+        !(s as any).isDeleted &&
+        s.memberCentralId === record.memberCentralId &&
+        Number(s.year) === Number(record.year) &&
+        Number(s.month) === Number(record.month)
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        error: `${record.memberName}-এর ${record.monthNameBn} ${record.year}-এর মাসিক চাঁদা ইতোমধ্যে এন্ট্রি করা আছে। নতুন করে এন্ট্রি করতে চাইলে প্রথমে পূর্বের রেকর্ডটি মুছুন।`,
+      };
+    }
+
     const newRecord: MonthlySubscriptionRecord = {
       ...record,
+      amount: Number(record.amount) || 200,
+      paidAmount,
+      year: Number(record.year),
+      month: Number(record.month),
       id: `SUB-${Date.now()}`,
     };
-    const list = this.getMonthlySubscriptions();
-    list.unshift(newRecord);
-    localStorage.setItem(STORAGE_KEYS.MONTHLY_SUBS, JSON.stringify(list));
+
     try {
       await setDoc(doc(db, 'monthly_subscriptions', newRecord.id), sanitizeFirestorePayload(newRecord));
-    } catch (e) {}
+    } catch (err: any) {
+      console.error('Error recording monthly subscription in Firestore:', err);
+      return {
+        success: false,
+        error: `ক্লাউড ডাটাবেজে মাসিক চাঁদা সংরক্ষণ ব্যর্থ হয়েছে: ${err?.message || 'অনুমতি বা নেটওয়ার্ক সমস্যা'}`,
+      };
+    }
+
+    const updatedList = [newRecord, ...list];
+    localStorage.setItem(STORAGE_KEYS.MONTHLY_SUBS, JSON.stringify(updatedList));
+
+    this.addAuditLog({
+      id: `AUDIT-SUB-ADD-${Date.now()}`,
+      memberCentralId: newRecord.memberCentralId,
+      memberName: newRecord.memberName,
+      fieldChanged: 'PAID_FEE',
+      fieldNameBn: 'মাসিক চাঁদা আদায় (জেলা শাখা তহবিল)',
+      previousValue: 'অপরিশোধিত',
+      newValue: `${newRecord.monthNameBn} ${newRecord.year} — ৳ ${newRecord.paidAmount.toLocaleString()}`,
+      adminId: this.authState.linkedMember?.centralId || 'BDP-NAO-001',
+      adminName: this.authState.linkedMember?.nameBn || newRecord.receivedBy || 'অর্থ সম্পাদক',
+      adminRole: this.authState.role,
+      timestamp: new Date().toLocaleString('bn-BD'),
+      note: `রসিদ নং: ${newRecord.receiptRef || 'ক্যাশ মেমো'}${newRecord.notes ? ` | ${newRecord.notes}` : ''}`,
+    });
+
+    this.notify();
+    return { success: true };
+  }
+
+  public async deleteMonthlySubscription(id: string, reason?: string): Promise<{ success: boolean; error?: string }> {
+    if (!this.canEditFinancials()) {
+      return { success: false, error: 'মাসিক চাঁদা মুছে ফেলার অনুমতি আপনার নেই।' };
+    }
+    if (!id) {
+      return { success: false, error: 'সঠিক রেকর্ড আইডি পাওয়া যায়নি।' };
+    }
+
+    const list = this.getMonthlySubscriptions();
+    const existing = list.find((s) => s && s.id === id);
+    if (!existing) {
+      return { success: false, error: 'মাসিক চাঁদার রেকর্ডটি খুঁজে পাওয়া যায়নি।' };
+    }
+
+    try {
+      await deleteDoc(doc(db, 'monthly_subscriptions', id));
+    } catch (err: any) {
+      console.error('Error deleting monthly subscription from Firestore:', err);
+      return {
+        success: false,
+        error: `ক্লাউড ডাটাবেজ থেকে এন্ট্রি মুছতে ব্যর্থ হয়েছে: ${err?.message || 'অনুমতি বা নেটওয়ার্ক সমস্যা'}`,
+      };
+    }
+
+    const updatedList = list.filter((s) => s && s.id !== id);
+    localStorage.setItem(STORAGE_KEYS.MONTHLY_SUBS, JSON.stringify(updatedList));
+
+    this.addAuditLog({
+      id: `AUDIT-SUB-DEL-${Date.now()}`,
+      memberCentralId: existing.memberCentralId,
+      memberName: existing.memberName,
+      fieldChanged: 'PAID_FEE',
+      fieldNameBn: 'মাসিক চাঁদা এন্ট্রি অপসারণ',
+      previousValue: `${existing.monthNameBn} ${existing.year} — ৳ ${(Number(existing.paidAmount) || 0).toLocaleString()}`,
+      newValue: 'মুছে ফেলা হয়েছে',
+      adminId: this.authState.linkedMember?.centralId || 'BDP-NAO-001',
+      adminName: this.authState.linkedMember?.nameBn || 'অ্যাডমিন',
+      adminRole: this.authState.role,
+      timestamp: new Date().toLocaleString('bn-BD'),
+      note: `কারণ: ${reason?.trim() || 'ভুল / দ্বৈত এন্ট্রি অপসারণ'} (আইডি: ${existing.id})`,
+    });
+
     this.notify();
     return { success: true };
   }
@@ -1930,6 +2202,426 @@ export class StorageManager {
       exportedAt: new Date().toISOString(),
     };
     return JSON.stringify(data, null, 2);
+  }
+
+  // --- Device OTP & MRAM Bulk SMS Settings & API Helpers ---
+
+  public getDeviceId(): string {
+    let deviceId = localStorage.getItem(STORAGE_KEYS.DEVICE_ID);
+    if (!deviceId || !/^[a-zA-Z0-9_-]{8,100}$/.test(deviceId)) {
+      const randBytes = new Uint8Array(12);
+      crypto.getRandomValues(randBytes);
+      deviceId =
+        'dev_' +
+        Array.from(randBytes)
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      localStorage.setItem(STORAGE_KEYS.DEVICE_ID, deviceId);
+    }
+    return deviceId;
+  }
+
+  private getLocalTrustedUids(): string[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.TRUSTED_UIDS);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private addLocalTrustedUid(uid: string) {
+    const existing = this.getLocalTrustedUids();
+    if (!existing.includes(uid)) {
+      existing.push(uid);
+      localStorage.setItem(STORAGE_KEYS.TRUSTED_UIDS, JSON.stringify(existing));
+    }
+  }
+
+  private removeLocalTrustedUid(uid: string) {
+    const next = this.getLocalTrustedUids().filter((id) => id !== uid);
+    localStorage.setItem(STORAGE_KEYS.TRUSTED_UIDS, JSON.stringify(next));
+  }
+
+  private isDeviceTrusted(uid: string, userAcc: UserAccount | null): boolean {
+    const deviceId = this.getDeviceId();
+    if (userAcc && Array.isArray(userAcc.trustedDeviceIds)) {
+      return userAcc.trustedDeviceIds.includes(deviceId);
+    }
+    return this.getLocalTrustedUids().includes(uid);
+  }
+
+  public getSmsSettings(): SmsNotificationSettings {
+    const defaults: SmsNotificationSettings = {
+      otpEnabled: false,
+      noticeSmsEnabled: false,
+      monthlySubSmsEnabled: false,
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SMS_SETTINGS);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      return {
+        otpEnabled: Boolean(parsed?.otpEnabled),
+        noticeSmsEnabled: Boolean(parsed?.noticeSmsEnabled),
+        monthlySubSmsEnabled: Boolean(parsed?.monthlySubSmsEnabled),
+        updatedAt: parsed?.updatedAt,
+        updatedBy: parsed?.updatedBy,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  private async fetchSmsSettingsOnce(): Promise<SmsNotificationSettings> {
+    try {
+      const snap = await getDoc(doc(db, 'app_settings', 'sms_config'));
+      if (snap.exists()) {
+        const data = snap.data() as SmsNotificationSettings;
+        const normalized: SmsNotificationSettings = {
+          otpEnabled: Boolean(data.otpEnabled),
+          noticeSmsEnabled: Boolean(data.noticeSmsEnabled),
+          monthlySubSmsEnabled: Boolean(data.monthlySubSmsEnabled),
+          updatedAt: data.updatedAt,
+          updatedBy: data.updatedBy,
+        };
+        localStorage.setItem(STORAGE_KEYS.SMS_SETTINGS, JSON.stringify(normalized));
+        return normalized;
+      }
+    } catch (err) {
+      console.warn('Could not fetch sms_config:', err);
+    }
+    return this.getSmsSettings();
+  }
+
+  private attachSmsSettingsListener() {
+    this.detachSmsSettingsListener();
+    try {
+      this.smsSettingsUnsub = onSnapshot(
+        doc(db, 'app_settings', 'sms_config'),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as SmsNotificationSettings;
+            const normalized: SmsNotificationSettings = {
+              otpEnabled: Boolean(data.otpEnabled),
+              noticeSmsEnabled: Boolean(data.noticeSmsEnabled),
+              monthlySubSmsEnabled: Boolean(data.monthlySubSmsEnabled),
+              updatedAt: data.updatedAt,
+              updatedBy: data.updatedBy,
+            };
+            localStorage.setItem(STORAGE_KEYS.SMS_SETTINGS, JSON.stringify(normalized));
+
+            // If admin turns OFF otpEnabled while a user is on the OTP screen, unlock immediately
+            if (!normalized.otpEnabled && this.authState.isDeviceOtpPending) {
+              this.authState.isDeviceOtpPending = false;
+              this.authState.otpError = undefined;
+              this.attachRealtimeListeners();
+              this.performInitialMigration();
+            }
+
+            this.notify();
+          }
+        },
+        (err) => {
+          console.warn('SMS settings listener notice:', err.message);
+        }
+      );
+    } catch (e) {
+      console.warn('Could not attach SMS settings listener:', e);
+    }
+  }
+
+  private detachSmsSettingsListener() {
+    if (this.smsSettingsUnsub) {
+      this.smsSettingsUnsub();
+      this.smsSettingsUnsub = null;
+    }
+  }
+
+  public async updateSmsSettings(
+    updates: Partial<SmsNotificationSettings>
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!this.authState.isAdmin) {
+      return { success: false, error: 'SMS ও OTP সেটিংস পরিবর্তনের অনুমতি শুধুমাত্র অ্যাডমিনদের জন্য।' };
+    }
+
+    const current = this.getSmsSettings();
+    const adminName = this.authState.linkedMember?.nameBn || 'প্রধান প্রশাসক';
+    const nextSettings: SmsNotificationSettings = {
+      otpEnabled: updates.otpEnabled !== undefined ? Boolean(updates.otpEnabled) : current.otpEnabled,
+      noticeSmsEnabled:
+        updates.noticeSmsEnabled !== undefined ? Boolean(updates.noticeSmsEnabled) : current.noticeSmsEnabled,
+      monthlySubSmsEnabled:
+        updates.monthlySubSmsEnabled !== undefined
+          ? Boolean(updates.monthlySubSmsEnabled)
+          : current.monthlySubSmsEnabled,
+      updatedAt: new Date().toISOString(),
+      updatedBy: adminName,
+    };
+
+    try {
+      await setDoc(doc(db, 'app_settings', 'sms_config'), sanitizeFirestorePayload(nextSettings), {
+        merge: true,
+      });
+      localStorage.setItem(STORAGE_KEYS.SMS_SETTINGS, JSON.stringify(nextSettings));
+
+      // Mark current admin's current browser as trusted automatically when enabling OTP so admin isn't locked out mid-session
+      if (nextSettings.otpEnabled && auth.currentUser) {
+        await this.markCurrentDeviceTrustedOnCloud(auth.currentUser.uid);
+      }
+
+      this.addAuditLog({
+        id: `AUDIT-SMS-${Date.now()}`,
+        memberCentralId: 'SYSTEM_SMS_CONFIG',
+        memberName: 'MRAM SMS ও OTP সিস্টেম কনফিগারেশন',
+        fieldChanged: 'MEMBER_EDIT',
+        fieldNameBn: 'SMS নোটিফিকেশন ও OTP সেটিংস হালনাগাদ',
+        previousValue: `OTP: ${current.otpEnabled ? 'ON' : 'OFF'}, নোটিশ: ${current.noticeSmsEnabled ? 'ON' : 'OFF'}, চাঁদা: ${current.monthlySubSmsEnabled ? 'ON' : 'OFF'}`,
+        newValue: `OTP: ${nextSettings.otpEnabled ? 'ON' : 'OFF'}, নোটিশ: ${nextSettings.noticeSmsEnabled ? 'ON' : 'OFF'}, চাঁদা: ${nextSettings.monthlySubSmsEnabled ? 'ON' : 'OFF'}`,
+        adminId: this.authState.linkedMember?.centralId || 'BDP-NAO-001',
+        adminName,
+        adminRole: this.authState.role,
+        timestamp: new Date().toLocaleString('bn-BD'),
+        note: 'অ্যাডমিন কনসোল থেকে MRAM SMS / OTP অটোমেশন সেটিংস পরিবর্তন করা হয়েছে।',
+      });
+
+      this.notify();
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: `সেটিংস সংরক্ষণ ব্যর্থ হয়েছে: ${err?.message || 'ফায়ারস্টোর অনুমতি সমস্যা'}`,
+      };
+    }
+  }
+
+  private async markCurrentDeviceTrustedOnCloud(uid: string) {
+    const deviceId = this.getDeviceId();
+    this.addLocalTrustedUid(uid);
+    try {
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          trustedDeviceIds: arrayUnion(deviceId),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      if (this.authState.userAccount) {
+        const existing = Array.isArray(this.authState.userAccount.trustedDeviceIds)
+          ? this.authState.userAccount.trustedDeviceIds
+          : [];
+        if (!existing.includes(deviceId)) {
+          this.authState.userAccount.trustedDeviceIds = [...existing, deviceId];
+        }
+      }
+    } catch (e) {
+      console.warn('Could not sync trustedDeviceIds:', e);
+    }
+  }
+
+  public async resetMyTrustedDevices(): Promise<{ success: boolean; error?: string }> {
+    if (!auth.currentUser) {
+      return { success: false, error: 'লগইন আবশ্যক।' };
+    }
+    const uid = auth.currentUser.uid;
+    try {
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          trustedDeviceIds: [],
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      this.removeLocalTrustedUid(uid);
+      if (this.authState.userAccount) {
+        this.authState.userAccount.trustedDeviceIds = [];
+      }
+      this.notify();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'বিশ্বস্ত ডিভাইস রিসেট ব্যর্থ হয়েছে।' };
+    }
+  }
+
+  private async authorizedFetch(url: string, options: RequestInit = {}): Promise<any> {
+    if (!auth.currentUser) {
+      return { ok: false, error: 'লগইন সেশন অনুপস্থিত।' };
+    }
+    const idToken = await auth.currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${idToken}`,
+      ...((options.headers as Record<string, string>) || {}),
+    };
+    if (options.body && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const resp = await fetch(url, { ...options, headers });
+    try {
+      return await resp.json();
+    } catch {
+      return { ok: false, error: 'সার্ভার থেকে সঠিক উত্তর পাওয়া যায়নি।' };
+    }
+  }
+
+  public async getSmsGatewayStatus(): Promise<{
+    ok: boolean;
+    configured: boolean;
+    gatewayName?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await this.authorizedFetch('/api/sms/status', { method: 'GET' });
+      return {
+        ok: Boolean(res?.ok),
+        configured: Boolean(res?.configured),
+        gatewayName: res?.gatewayName,
+        error: res?.error,
+      };
+    } catch (err: any) {
+      return { ok: false, configured: false, error: err?.message || 'সার্ভার সংযোগ ত্রুটি' };
+    }
+  }
+
+  public async requestDeviceOtp(): Promise<{
+    ok: boolean;
+    maskedMobile?: string;
+    error?: string;
+    cooldownSeconds?: number;
+  }> {
+    if (!auth.currentUser) {
+      return { ok: false, error: 'লগইন আবশ্যক।' };
+    }
+
+    this.authState.otpSending = true;
+    this.authState.otpError = undefined;
+    this.notify();
+
+    const deviceId = this.getDeviceId();
+    const res = await this.authorizedFetch('/api/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId }),
+    });
+
+    this.authState.otpSending = false;
+
+    if (!res?.ok) {
+      // If server reports MRAM is unconfigured or user has no BD mobile, never lock the user out permanently
+      if (res?.configured === false) {
+        this.authState.isDeviceOtpPending = false;
+        this.attachRealtimeListeners();
+        this.performInitialMigration();
+        this.notify();
+        return { ok: false, error: res?.error };
+      }
+      this.authState.otpError = res?.error || 'OTP কোড পাঠানো সম্ভব হয়নি।';
+      if (res?.cooldownSeconds) {
+        this.authState.otpCooldownUntil = Date.now() + Number(res.cooldownSeconds) * 1000;
+      }
+      this.notify();
+      return { ok: false, error: this.authState.otpError, cooldownSeconds: res?.cooldownSeconds };
+    }
+
+    this.activeOtpToken = res.otpToken;
+    this.authState.otpMaskedMobile = res.maskedMobile;
+    this.authState.otpCooldownUntil = Date.now() + (Number(res.cooldownSeconds) || 45) * 1000;
+    this.authState.otpError = undefined;
+    this.notify();
+
+    return {
+      ok: true,
+      maskedMobile: res.maskedMobile,
+      cooldownSeconds: res.cooldownSeconds || 45,
+    };
+  }
+
+  public async verifyDeviceOtp(code: string): Promise<{ ok: boolean; error?: string }> {
+    if (!auth.currentUser) {
+      return { ok: false, error: 'লগইন সেশন অনুপস্থিত।' };
+    }
+    if (!this.activeOtpToken) {
+      return { ok: false, error: 'প্রথমে নতুন OTP কোড পাঠান।' };
+    }
+
+    const cleanCode = this.normalizeBanglaDigits(code).replace(/\D/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { ok: false, error: 'দয়া করে ৬ সংখ্যার সঠিক OTP কোড লিখুন।' };
+    }
+
+    const deviceId = this.getDeviceId();
+    const res = await this.authorizedFetch('/api/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        code: cleanCode,
+        otpToken: this.activeOtpToken,
+        deviceId,
+      }),
+    });
+
+    if (!res?.ok) {
+      this.authState.otpError = res?.error || 'OTP যাচাই ব্যর্থ হয়েছে।';
+      this.notify();
+      return { ok: false, error: this.authState.otpError };
+    }
+
+    this.activeOtpToken = null;
+    await this.markCurrentDeviceTrustedOnCloud(auth.currentUser.uid);
+    this.authState.isDeviceOtpPending = false;
+    this.authState.otpError = undefined;
+    this.attachRealtimeListeners();
+    this.performInitialMigration();
+    this.notify();
+    return { ok: true };
+  }
+
+  public async sendNoticeBulkSms(params: {
+    noticeTitle: string;
+    categoryLabel: string;
+  }): Promise<{
+    ok: boolean;
+    configured?: boolean;
+    recipientCount?: number;
+    successCount?: number;
+    failedCount?: number;
+    error?: string;
+  }> {
+    return this.authorizedFetch('/api/sms/send-notice', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
+  public async sendMonthlySubscriptionSms(params: {
+    memberCentralId: string;
+    monthNameBn: string;
+    year: number;
+    paidAmount: number;
+    receiptRef?: string;
+  }): Promise<{
+    ok: boolean;
+    configured?: boolean;
+    maskedMobile?: string;
+    memberName?: string;
+    error?: string;
+  }> {
+    return this.authorizedFetch('/api/sms/send-subscription', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
+  public async sendTestSms(mobile: string): Promise<{
+    ok: boolean;
+    configured?: boolean;
+    maskedMobile?: string;
+    error?: string;
+  }> {
+    return this.authorizedFetch('/api/sms/test', {
+      method: 'POST',
+      body: JSON.stringify({ mobile }),
+    });
   }
 }
 

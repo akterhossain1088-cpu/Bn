@@ -3,6 +3,9 @@ import { BDP_OFFICIAL_LOGO_PATH } from '../assets/logo.ts';
 import { getMemberAvatarUrl } from '../assets/avatar.ts';
 import { renderPublicPortalView } from './PublicPortalView.ts';
 
+const ANDROID_APP_DOWNLOAD_URL =
+  'https://drive.google.com/file/d/1EI0g5fbTOUSUzqlzS1HrIWi4al4DnkKG/view?usp=drivesdk';
+
 export function renderDashboardView(onNavigate: (tab: string) => void): HTMLElement {
   // STRICT PUBLIC PRIVACY: If unauthenticated, show public organizational portal only
   if (!storage.isUserAuthenticated()) {
@@ -42,6 +45,64 @@ export function renderDashboardView(onNavigate: (tab: string) => void): HTMLElem
 
   const isTreasurerOrPresident = storage.canEditFinancials(user?.role);
   const isPresident = storage.authState.isPresident;
+  const isLeadership =
+    isTreasurerOrPresident ||
+    storage.authState.isGeneralSecretary ||
+    user?.role === 'GENERAL_SECRETARY';
+
+  // Running Month Subscription Progress (including advance payments for running month)
+  const MONTHS_BN = [
+    'জানুয়ারি',
+    'ফেব্রুয়ারি',
+    'মার্চ',
+    'এপ্রিল',
+    'মে',
+    'জুন',
+    'জুলাই',
+    'আগস্ট',
+    'সেপ্টেম্বর',
+    'অক্টোবর',
+    'নভেম্বর',
+    'ডিসেম্বর',
+  ];
+  const nowDate = new Date();
+  const runningMonth = nowDate.getMonth() + 1;
+  const runningYear = nowDate.getFullYear();
+  const runningMonthNameBn = MONTHS_BN[runningMonth - 1] || '';
+
+  const activeRunningPaidSubs = storage.getMonthlySubscriptions().filter(
+    (s) =>
+      s &&
+      !(s as any).isDeleted &&
+      Number(s.year) === runningYear &&
+      Number(s.month) === runningMonth &&
+      (s.isPaid || (Number(s.paidAmount) || 0) >= (Number(s.amount) || 200)) &&
+      (Number(s.paidAmount ?? s.amount) || 0) > 0
+  );
+
+  const paidRunningMemberIds = new Set(activeRunningPaidSubs.map((s) => s.memberCentralId));
+  const advanceRunningMemberIds = new Set(
+    activeRunningPaidSubs
+      .filter((s) => {
+        if (!s.paymentDate) return false;
+        const parts = s.paymentDate.split('-');
+        if (parts.length < 2) return false;
+        const py = Number(parts[0]);
+        const pm = Number(parts[1]);
+        return Number.isFinite(py) && Number.isFinite(pm) && (py < runningYear || (py === runningYear && pm < runningMonth));
+      })
+      .map((s) => s.memberCentralId)
+  );
+
+  const runningMonthPaidCount = members.filter((m) => paidRunningMemberIds.has(m.centralId)).length;
+  const runningMonthAdvanceCount = members.filter((m) => advanceRunningMemberIds.has(m.centralId)).length;
+  const runningMonthDueCount = Math.max(0, members.length - runningMonthPaidCount);
+  const runningMonthProgressPercent = Math.min(
+    100,
+    Math.round((runningMonthPaidCount / (members.length || 1)) * 100)
+  );
+  const didUserPayRunningMonth = Boolean(userCentralId && paidRunningMemberIds.has(userCentralId));
+  const isUserRunningAdvance = Boolean(userCentralId && advanceRunningMemberIds.has(userCentralId));
 
   container.innerHTML = `
     <!-- 1. Notice Announcement Bar / Ticker -->
@@ -141,6 +202,27 @@ export function renderDashboardView(onNavigate: (tab: string) => void): HTMLElem
           </div>
         </div>
       </div>
+
+      <!-- Android App Download Bar -->
+      <div class="mt-5 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 text-xs text-slate-700">
+          <span class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-lg">android</span>
+          </span>
+          <span>
+            <strong class="text-slate-900">BDP নওগাঁ অফিসিয়াল Android অ্যাপ:</strong> মোবাইলে সরাসরি ব্যবহারের জন্য অ্যাপ ডাউনলোড করুন।
+          </span>
+        </div>
+        <a
+          href="${ANDROID_APP_DOWNLOAD_URL}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-sm transition-colors shrink-0"
+        >
+          <span class="material-symbols-outlined text-base text-amber-300">download</span>
+          <span>Android App ডাউনলোড</span>
+        </a>
+      </div>
     </div>
 
     <!-- 3. Core Financial Transparency Cards: Branch Fund & Central Resolution Fee -->
@@ -239,6 +321,52 @@ export function renderDashboardView(onNavigate: (tab: string) => void): HTMLElem
       </div>
     </div>
 
+    <!-- 3.5 Running Month Subscription Transparency Banner -->
+    <div class="rounded-2xl bg-white border border-emerald-200 shadow-sm p-5 space-y-3">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-xs font-bold">
+              <span class="material-symbols-outlined text-sm text-emerald-700">calendar_month</span>
+              চলতি মাস: ${runningMonthNameBn} ${runningYear}
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold ${
+              isUserRunningAdvance
+                ? 'bg-blue-100 text-blue-900 border border-blue-200'
+                : didUserPayRunningMonth
+                ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                : 'bg-amber-100 text-amber-900 border border-amber-200'
+            }">
+              ${
+                isUserRunningAdvance
+                  ? 'আপনার চলতি মাস: অগ্রিম পরিশোধিত ✓'
+                  : didUserPayRunningMonth
+                  ? 'আপনার চলতি মাস: পরিশোধিত ✓'
+                  : 'আপনার চলতি মাস: বকেয়া'
+              }
+            </span>
+          </div>
+          <h3 class="font-bold text-base text-slate-900">
+            চলতি মাসের চাঁদা আদায় অগ্রগতি: <span class="text-emerald-800 font-extrabold">${runningMonthPaidCount} / ${members.length} জন</span> পরিশোধ করেছেন${
+              runningMonthAdvanceCount > 0 ? ` <span class="text-xs font-semibold text-blue-800">(অগ্রিম ${runningMonthAdvanceCount} জনসহ)</span>` : ''
+            }
+          </h3>
+          <p class="text-xs text-slate-500">
+            বাকি রয়েছেন ${runningMonthDueCount} জন সদস্য • সকল অনুমোদিত সদস্য চলতি মাসের আদায় তালিকা দেখতে ও প্রিন্ট করতে পারবেন।
+          </p>
+        </div>
+
+        <button id="view-running-month-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-sm transition-colors shrink-0">
+          <span class="material-symbols-outlined text-base">print</span>
+          <span>${isLeadership ? 'মাসিক ও ফাইনাল শিট / প্রিন্ট' : 'চলতি মাসের তালিকা ও প্রিন্ট দেখুন'}</span>
+        </button>
+      </div>
+
+      <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+        <div class="h-full bg-gradient-to-r from-emerald-600 to-teal-600 rounded-full" style="width: ${runningMonthProgressPercent}%;"></div>
+      </div>
+    </div>
+
     <!-- 4. Monthly Subscription Overview & Member Quick Actions -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
       
@@ -301,6 +429,12 @@ export function renderDashboardView(onNavigate: (tab: string) => void): HTMLElem
   // Attach event listeners
   container.querySelector('#view-notices-btn')?.addEventListener('click', () => onNavigate('notices'));
   container.querySelector('#view-branch-fund-btn')?.addEventListener('click', () => onNavigate('finance'));
+  container.querySelector('#view-running-month-btn')?.addEventListener('click', () => {
+    try {
+      sessionStorage.setItem('bdp_finance_initial_tab', 'MONTHLY');
+    } catch {}
+    onNavigate('finance');
+  });
   container.querySelector('#goto-users-btn')?.addEventListener('click', () => onNavigate('users'));
   container.querySelector('#goto-finance-approvals-btn')?.addEventListener('click', () => onNavigate('finance'));
   container.querySelector('#qa-members-btn')?.addEventListener('click', () => onNavigate('members'));

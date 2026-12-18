@@ -28,14 +28,37 @@ const MASTER_ADMIN_MOBILE = '01737102609';
 // Ephemeral fallback secret prevents hardcoded literals while keeping HMAC secure within server process
 const OTP_HMAC_SECRET = process.env.OTP_HMAC_SECRET || crypto.randomBytes(32).toString('hex');
 
-const MRAM_API_KEY = (process.env.MRAM_SMS_API_KEY || '').trim();
-const MRAM_SENDER_ID = (process.env.MRAM_SMS_SENDER_ID || '').trim();
-const RAW_MRAM_URL = (process.env.MRAM_SMS_API_URL || 'https://msg.mram.com.bd/smsapi').trim();
+function cleanSecretValue(raw: string | undefined, paramName?: string): string {
+  let val = (raw || '').trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  if (paramName && /^https?:\/\//i.test(val)) {
+    try {
+      const u = new URL(val);
+      const fromQuery = u.searchParams.get(paramName);
+      if (fromQuery) return fromQuery.trim();
+    } catch {
+      // Ignore parse error
+    }
+  }
+  if (paramName && val.toLowerCase().startsWith(`${paramName.toLowerCase()}=`)) {
+    val = val.slice(paramName.length + 1).trim();
+  }
+  return val;
+}
+
+const MRAM_API_KEY = cleanSecretValue(process.env.MRAM_SMS_API_KEY, 'api_key');
+const MRAM_SENDER_ID = cleanSecretValue(process.env.MRAM_SMS_SENDER_ID, 'senderid');
+const RAW_MRAM_URL = cleanSecretValue(process.env.MRAM_SMS_API_URL) || 'https://msg.mram.com.bd/smsapi';
 
 function getValidatedMramUrl(): string {
   try {
     const parsed = new URL(RAW_MRAM_URL);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      if (parsed.pathname === '/' || parsed.pathname === '') {
+        parsed.pathname = '/smsapi';
+      }
       return parsed.toString();
     }
   } catch {
@@ -256,7 +279,7 @@ function translateMramError(rawResponse: string): string {
     case '1002':
       return 'MRAM Sender ID বা Masking সঠিক নয় (Error 1002)।';
     case '1003':
-      return 'MRAM API Key বা প্যারামিটার সঠিক নয় (Error 1003)।';
+      return 'MRAM API Key পাওয়া যায়নি বা সক্রিয় নয় / API Endpoint সঠিক নয় (Error 1003)। MRAM প্যানেলের Developers/API সেকশন থেকে সঠিক API Key কপি করে Secrets-এ দিন এবং অ্যাকাউন্টে API অ্যাক্সেস চালু আছে কিনা যাচাই করুন।';
     case '1004':
       return 'MRAM সার্ভার স্প্যাম প্রোটেকশন ব্লক (Error 1004)।';
     case '1005':
@@ -335,14 +358,31 @@ async function sendMramSmsBatch(
     });
 
     try {
-      const resp = await fetch(MRAM_API_URL, {
+      let resp = await fetch(MRAM_API_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
       });
-      const respText = await resp.text();
+      let respText = await resp.text();
+
+      // Fallback once via GET query string (standard MRAM example format) if gateway returns 1003 or 405
+      if (!isMramSuccessResponse(respText, resp.ok) && (/\b1003\b/.test(respText) || resp.status === 405)) {
+        const getQuery = new URLSearchParams({
+          api_key: MRAM_API_KEY,
+          type: smsType,
+          senderid: MRAM_SENDER_ID,
+          msg: message,
+        }).toString();
+        const contactsPart = `contacts=${batch.join('+')}`;
+        const sep = MRAM_API_URL.includes('?') ? '&' : '?';
+        resp = await fetch(`${MRAM_API_URL}${sep}${getQuery}&${contactsPart}`, {
+          method: 'GET',
+        });
+        respText = await resp.text();
+      }
+
       if (isMramSuccessResponse(respText, resp.ok)) {
         successCount += batch.length;
       } else {
